@@ -42,6 +42,35 @@ public class HtmlFormatterTests
 	}
 
 	[TestMethod]
+	public void ExplicitTabRendersLiteralPreformattedLinesTogether()
+	{
+		string[] expected = ["       C   F   G  ", "\tE|--3--2--0--  ", string.Empty, "  ", "  [C] <literal> & text"];
+		string source = "{sot}\n" + string.Join("\n", expected) + "\n{eot}";
+		Document doc = Document.Parse(source);
+		XDocument html = new HtmlFormatter(doc).ToXDocument();
+		XElement block = GetClassElements(html, "tablature-block").Single();
+
+		block.Elements().Select(line => line.Name.LocalName).ShouldAllBe(name => name == "pre");
+		block.Elements().Select(line => line.Value).ShouldBe(expected);
+		GetClassElements(html, "chord").ShouldBeEmpty();
+		HtmlFormatter.Serialize(html).ShouldContain("&lt;literal&gt; &amp; text");
+		GetDefaultStyles(html).ShouldContain("break-inside: avoid");
+		new TextFormatter(doc).ToString().ReplaceLineEndings("\n").ShouldBe(source);
+	}
+
+	[TestMethod]
+	public void ImplicitTabGroupsOnlyConsecutiveLines()
+	{
+		Document doc = Document.Parse(" e|--1--  \n B|--2--\n\n G|--3--\n D|--4--");
+		XDocument html = new HtmlFormatter(doc).ToXDocument();
+		XElement[] blocks = [.. GetClassElements(html, "tablature-block")];
+
+		blocks.Length.ShouldBe(2);
+		blocks[0].Elements().Select(line => line.Value).ShouldBe([" e|--1--  ", " B|--2--"]);
+		blocks[1].Elements().Select(line => line.Value).ShouldBe([" G|--3--", " D|--4--"]);
+	}
+
+	[TestMethod]
 	public void ChordLyricPairTest()
 	{
 		Document document = Document.Parse("      G\nhello you");
@@ -159,6 +188,39 @@ public class HtmlFormatterTests
 			GetClassElements(lines[2], "lyric").Single().Value.ShouldBe("*literal text");
 			new TextFormatter(document).ToString().ShouldBe(original);
 		}
+	}
+
+	[TestMethod]
+	[DataRow("[C]Words (word [D]word)", "(word word)")]
+	[DataRow("(word [D]word)", "(word word)")]
+	[DataRow("[C]Words (word [D]word) (repeat)", "(word word)")]
+	public void ParentheticalLyricsRetainInlineChordRenderingAndTransposition(string source, string expected)
+	{
+		Document document = Document.Parse(source);
+		string original = new TextFormatter(document).ToString();
+		XDocument html = new HtmlFormatter(new TransposeTransformer(document, 2).Transform().Document).ToXDocument();
+		XElement line = GetClassElements(html, "chord-line").Single();
+		string lyrics = string.Concat(line.DescendantNodes().OfType<XText>()
+			.Where(text => !text.Ancestors().Any(element => HasClass(element, "chord"))).Select(text => text.Value));
+
+		lyrics.ShouldContain(expected);
+		html.Root!.Value.ShouldNotContain("[D]");
+		GetClassElements(html, "chord").Select(element => element.Value).ShouldContain("E");
+		new TextFormatter(document).ToString().ShouldBe(original);
+	}
+
+	[TestMethod]
+	public void NoChordMarkerRendersWithoutPeriodsAndPreservesSource()
+	{
+		const string Text = "[N.C.]Words with N.C. in the lyric\n[*N.C.]Sing freely\n\nG    N.C.    D";
+		Document document = Document.Parse(Text);
+		string original = new TextFormatter(document).ToString();
+		XDocument html = new HtmlFormatter(document).ToXDocument();
+
+		GetClassElements(html, "chord-annotation").Select(element => element.Value).ShouldBe(["NC", "NC"]);
+		GetClassElements(html, "chord-only-line").Single().Value.ShouldBe("G    NC    D");
+		GetClassElements(html, "lyric-text").Any(element => element.Value.Contains("N.C.", StringComparison.Ordinal)).ShouldBeTrue();
+		new TextFormatter(document).ToString().ShouldBe(original);
 	}
 
 	[TestMethod]

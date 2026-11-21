@@ -212,7 +212,7 @@ public static class BookSyncCoordinator
 
 		if (localJson != document.TargetJson)
 		{
-			progress?.Report("Saving this device’s book…");
+			BookSyncProgressAdapter.Report(progress, new("Saving this device’s book…") { Phase = BookSyncPhase.SavingDevice });
 			Dictionary<Guid, SyncTransferAsset> assets = document.Assets.ToDictionary(asset => asset.FileId);
 			await LocalBookSyncApplier.ApplyAsync(
 				store,
@@ -224,6 +224,7 @@ public static class BookSyncCoordinator
 				cancellationToken).ConfigureAwait(false);
 		}
 
+		BookSyncProgressAdapter.Report(progress, new("Saving sync state…") { Phase = BookSyncPhase.SavingState });
 		DateTimeOffset completed = await CheckpointAsync(lease, document, cancellationToken).ConfigureAwait(false);
 		journal.Clear(document);
 		progress?.Report("Sync completed.");
@@ -279,17 +280,10 @@ public static class BookSyncCoordinator
 		return await PreviewAsync(store, location, replica, lease, direction, recoveryEpoch, cancellationToken).ConfigureAwait(false);
 	}
 
-	private static void ReportSheets(IProgress<string>? progress, string phase, int completed, int total)
+	private static void ReportSheets(IProgress<string>? progress, BookSyncPhase phase, int completed, int total)
 	{
-		string message = $"{phase}: {completed} of {total} sheets completed.";
-		if (progress is IProgress<BookSyncProgress> structured)
-		{
-			structured.Report(new(message, completed, total));
-		}
-		else
-		{
-			progress?.Report(message);
-		}
+		string activity = phase == BookSyncPhase.PreparingSheets ? "Preparing changed sheets" : "Uploading";
+		BookSyncProgressAdapter.Report(progress, new($"{activity}: {completed} of {total} sheets completed.", completed, total) { Phase = phase });
 	}
 
 	private static Task PublishAsync(
@@ -344,7 +338,7 @@ public static class BookSyncCoordinator
 	{
 		int total = document.Assets.Count(asset => asset.Stage);
 		int completed = 0;
-		ReportSheets(progress, "Preparing changed sheets", completed, total);
+		ReportSheets(progress, BookSyncPhase.PreparingSheets, completed, total);
 		object progressGate = new();
 		async Task StageAsync(SyncTransferAsset asset, CancellationToken token)
 		{
@@ -363,7 +357,7 @@ public static class BookSyncCoordinator
 
 			lock (progressGate)
 			{
-				ReportSheets(progress, "Preparing changed sheets", ++completed, total);
+				ReportSheets(progress, BookSyncPhase.PreparingSheets, ++completed, total);
 			}
 		}
 
@@ -396,7 +390,7 @@ public static class BookSyncCoordinator
 		int maximumConcurrentTransfers,
 		CancellationToken cancellationToken)
 	{
-		progress?.Report("Checking interrupted cloud operations…");
+		BookSyncProgressAdapter.Report(progress, new("Checking interrupted cloud operations…") { Phase = BookSyncPhase.Comparing });
 		CloudBookSnapshot? current = await CloudBookReader.ReadAsync(replica, cancellationToken).ConfigureAwait(false);
 		SyncItemReceipt? commitReceipt = await journal.ReadReceiptAsync(document, Guid.Empty, cancellationToken).ConfigureAwait(false);
 		if (commitReceipt is not null && (commitReceipt.Name != "database.json"
@@ -422,7 +416,7 @@ public static class BookSyncCoordinator
 			ConcurrentDictionary<string, CloudReplicaItem> uploadItems = new(CloudBookReader.IndexItems(inventory), StringComparer.OrdinalIgnoreCase);
 			int total = document.Assets.Count(asset => asset.Upload);
 			int completed = 0;
-			ReportSheets(progress, "Uploading", completed, total);
+			ReportSheets(progress, BookSyncPhase.UploadingSheets, completed, total);
 			object progressGate = new();
 			await TransferSheetsAsync(
 				document.Assets.Where(asset => asset.Upload),
@@ -438,12 +432,12 @@ public static class BookSyncCoordinator
 						token).ConfigureAwait(false);
 					lock (progressGate)
 					{
-						ReportSheets(progress, "Uploading", ++completed, total);
+						ReportSheets(progress, BookSyncPhase.UploadingSheets, ++completed, total);
 					}
 				},
 				cancellationToken).ConfigureAwait(false);
 
-			progress?.Report("Saving the cloud book…");
+			BookSyncProgressAdapter.Report(progress, new("Saving the cloud book…") { Phase = BookSyncPhase.SavingCloud });
 			CloudReplicaItem committed = await RetryAsync(
 				async () =>
 			{
@@ -526,7 +520,6 @@ public static class BookSyncCoordinator
 		Dictionary<Guid, SongFile> left = local.SongFiles.ToDictionary(file => file.Id);
 		Dictionary<Guid, SongFile> right = snapshot?.Database.SongFiles.ToDictionary(file => file.Id) ?? [];
 		Dictionary<Guid, SyncRecoverySource> recoveries = merge.Recoveries.ToDictionary(source => source.RecoveryFileId);
-		Dictionary<Guid, string> titles = merge.Database.Songs.ToDictionary(song => song.Id, song => song.Title);
 		const int VersionIdBytes = 8;
 		string versionId = Convert.ToHexStringLower(SHA256.HashData(document.Id.ToByteArray()).AsSpan(0, VersionIdBytes));
 		foreach (SongFile file in merge.Database.SongFiles)
@@ -571,12 +564,9 @@ public static class BookSyncCoordinator
 				?? throw new SyncMergeException("A sheet has no recorded length. Validate or reconcile the book before syncing.");
 			if (upload)
 			{
-				string name = Path.GetFileNameWithoutExtension(BookSyncChanges.SheetName(file));
-				string caption = recoveries.ContainsKey(file.Id) ? "Recovered " + titles[file.SongId] : name;
 				if (cloudLeaseToken.HasValue)
 				{
-					file.RelativePath = recoveries.ContainsKey(file.Id)
-						? PortableManagedFileName.Create(caption, file.Id, Path.GetExtension(file.RelativePath)) : cleanName;
+					file.RelativePath = cleanName;
 					if (cloudFile is not null && PortableManagedFileName.Comparer.Equals(cloudFile.RelativePath, file.RelativePath))
 					{
 						overwrite = SyncItemReceipt.From(snapshot!.ManagedItems[file.Id]);
@@ -588,7 +578,8 @@ public static class BookSyncCoordinator
 				}
 				else
 				{
-					file.RelativePath = PortableManagedFileName.Create(caption + " " + versionId, file.Id, Path.GetExtension(file.RelativePath));
+					string name = Path.GetFileNameWithoutExtension(BookSyncChanges.SheetName(file));
+					file.RelativePath = PortableManagedFileName.Create(name + " " + versionId, file.Id, Path.GetExtension(file.RelativePath));
 				}
 			}
 			else if (cloudFile is not null && SameContent(file, cloudFile))

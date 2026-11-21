@@ -64,6 +64,9 @@ public sealed class LineContextTests
 		Test("A Bm C Db F#   x12", "A Bm C Db F#   ", ["x12"]);
 		Test("A Bm C Db F#   x123", "A Bm C Db ", expectedDefinitions: "F# x123"); // Chord def NOT repeat 123x!
 
+		Test("[C]Words (word [D]word)", "[C]Words (word [D]word)");
+		Test("[C]Words (word [D]word) (repeat)", "[C]Words (word [D]word) ", ["(repeat)"]);
+		Test("Words (see [not a chord])", "Words ", ["(see [not a chord])"]);
 		Test("This doesn't. )", "This doesn't. )");
 		Test("A Bm C Db F#", "A Bm C Db F#");
 		Test("I also love this unnamed D chord ... x54030", "I also love this unnamed D chord ... x54030");

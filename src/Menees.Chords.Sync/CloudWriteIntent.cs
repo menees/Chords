@@ -96,6 +96,7 @@ internal static class CloudWriteIntent
 	public static async Task CleanupAsync(
 		ICloudReplica replica, ChordDatabase? previous, ChordDatabase target, IProgress<string>? progress, CancellationToken cancellationToken)
 	{
+		BookSyncProgressAdapter.Report(progress, new("Checking for obsolete cloud sheets…") { Phase = BookSyncPhase.CleaningCloud });
 		CloudBookSnapshot snapshot = await CloudBookReader.ReadAsync(replica, cancellationToken).ConfigureAwait(false)
 			?? throw new SyncMergeException("The cloud catalog disappeared after publication.");
 		if (DatabaseJson.Serialize(snapshot.Database) != DatabaseJson.Serialize(target))
@@ -118,7 +119,7 @@ internal static class CloudWriteIntent
 			}
 		}
 
-		await RemoveSheetsAsync(replica, removals, progress, cancellationToken).ConfigureAwait(false);
+		await RemoveSheetsAsync(replica, removals, progress, BookSyncPhase.CleaningCloud, cancellationToken).ConfigureAwait(false);
 		if (snapshot.FolderItems.TryGetValue(IntentName, out CloudReplicaItem? intent))
 		{
 			await DeleteAsync(replica, intent, cancellationToken).ConfigureAwait(false);
@@ -250,7 +251,7 @@ internal static class CloudWriteIntent
 					}
 				}
 
-				await RemoveSheetsAsync(replica, removals, progress, cancellationToken).ConfigureAwait(false);
+				await RemoveSheetsAsync(replica, removals, progress, BookSyncPhase.Comparing, cancellationToken).ConfigureAwait(false);
 			}
 		}
 
@@ -260,14 +261,18 @@ internal static class CloudWriteIntent
 	private static bool SameHash(string hash, string? expected) => StringComparer.OrdinalIgnoreCase.Equals(hash, expected);
 
 	private static async Task RemoveSheetsAsync(
-		ICloudReplica replica, List<CloudReplicaItem> removals, IProgress<string>? progress, CancellationToken cancellationToken)
+		ICloudReplica replica,
+		List<CloudReplicaItem> removals,
+		IProgress<string>? progress,
+		BookSyncPhase phase,
+		CancellationToken cancellationToken)
 	{
 		int total = removals.Count;
 		if (total > 0)
 		{
 			int completed = 0;
 			void Report() => BookSyncProgressAdapter.Report(
-				progress, new($"Removing obsolete cloud sheets: {completed:N0} of {total:N0} files removed.", completed, total));
+				progress, new($"Removing obsolete cloud sheets: {completed:N0} of {total:N0} files removed.", completed, total) { Phase = phase });
 
 			Report();
 			foreach (CloudReplicaItem item in removals)

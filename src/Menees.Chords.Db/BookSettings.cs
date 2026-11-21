@@ -21,6 +21,9 @@ public sealed class BookSettings
 	/// <summary>Gets or sets portable keyboard and HID pedal command bindings.</summary>
 	public List<PerformanceKeyBinding> InputBindings { get; set; } = PerformanceKeyBinding.CreateDefaults();
 
+	/// <summary>Gets or sets whether editor conversion uses long ChordPro directive names.</summary>
+	public bool UseLongChordProDirectiveNames { get; set; } = true;
+
 	/// <summary>Gets or sets the song-title template.</summary>
 	public string TitleTemplate { get; set; } = "{title}";
 

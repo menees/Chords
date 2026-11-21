@@ -28,8 +28,8 @@ internal sealed partial class SongVersionComparisonPage : ContentPage
 	private readonly Button keepLeft = new() { Text = "Keep Left" };
 	private readonly Button keepRight = new() { Text = "Keep Right" };
 	private readonly Button keepBoth = new() { Text = "Keep Both" };
-	private readonly Button copyLeft = new() { Text = "Copy Left" };
-	private readonly Button copyRight = new() { Text = "Copy Right" };
+	private readonly Button copyLeft = new() { Text = "Copy Left Text" };
+	private readonly Button copyRight = new() { Text = "Copy Right Text" };
 	private readonly Label status = new() { Text = "Select and copy text from either side. Close this comparison before editing a retained version." };
 	private readonly List<WindowsDocumentViewer> documentViewers = [];
 	private readonly List<(WebView View, SongVersionSide Side)> sideViews = [];
@@ -105,11 +105,17 @@ internal sealed partial class SongVersionComparisonPage : ContentPage
 
 	private static Label DescribeSide(string caption, SongVersionSide side)
 	{
-		string description = caption + ": " + side.DisplayName + "\n"
-			+ (side.IsArchived ? "Archived" : "Active") + $" · edited {side.ModifiedUtc.ToLocalTime():g}";
+		string state = side.RecoveredUtc.HasValue ? "Recovery version" : side.IsArchived ? "Archived" : "Active";
+		string edited = side.ModifiedUtc is DateTimeOffset modified ? $"{modified.ToLocalTime():G}" : "unknown";
+		string description = $"{caption}: {side.DisplayName}\n{state} · edited {edited}";
+		if (side.CreatedUtc is DateTimeOffset created)
+		{
+			description += $"\nCreated {created.ToLocalTime():G}";
+		}
+
 		if (side.RecoveredUtc is DateTimeOffset recovered)
 		{
-			description += $"\nPreserved by sync {recovered.ToLocalTime():g}";
+			description += $"\nPreserved by sync {recovered.ToLocalTime():G}";
 		}
 
 		return new() { Text = description, LineBreakMode = LineBreakMode.WordWrap };
@@ -206,12 +212,7 @@ internal sealed partial class SongVersionComparisonPage : ContentPage
 			{
 				await this.session.ResolveSongVersionsAsync(this.comparison, choice, token).ConfigureAwait(true);
 				this.changed = true;
-				this.status.Text = choice switch
-				{
-					SongVersionChoice.KeepLeft => "Left sheet kept. Right sheet deleted.",
-					SongVersionChoice.KeepRight => "Right sheet kept. Left sheet deleted.",
-					_ => "Both sheets are active. Neither sheet was deleted.",
-				};
+				await this.CloseAsync().ConfigureAwait(true);
 			}
 		});
 
@@ -255,12 +256,12 @@ internal sealed partial class SongVersionComparisonPage : ContentPage
 	}
 
 	private async void HandleClose(object? sender, EventArgs e)
+		=> await this.RunAsync(_ => this.CloseAsync()).ConfigureAwait(true);
+
+	private async Task CloseAsync()
 	{
-		if (this.operation is null)
-		{
-			await this.Navigation.PopAsync().ConfigureAwait(true);
-			this.completion.TrySetResult(this.changed);
-		}
+		await this.Navigation.PopAsync().ConfigureAwait(true);
+		this.completion.TrySetResult(this.changed);
 	}
 
 	#endregion

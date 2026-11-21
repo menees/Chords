@@ -18,6 +18,9 @@ public sealed class PortableBookSettings
 	/// <summary>Gets portable keyboard and HID bindings.</summary>
 	public required List<PerformanceKeyBinding> InputBindings { get; init; }
 
+	/// <summary>Gets or sets whether editor conversion uses long ChordPro directive names.</summary>
+	public bool UseLongChordProDirectiveNames { get; set; } = true;
+
 	/// <summary>Gets the title template.</summary>
 	public required string TitleTemplate { get; init; }
 

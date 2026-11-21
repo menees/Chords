@@ -3,6 +3,9 @@ using Menees.Chords.Book.Application;
 using Menees.Chords.Book.Maui;
 using Menees.Chords.Db;
 using Microsoft.Web.WebView2.Core;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
+using NativeButton = Microsoft.UI.Xaml.Controls.Button;
 
 internal static class NativeComparisonSmoke
 {
@@ -19,9 +22,25 @@ internal static class NativeComparisonSmoke
 		await File.WriteAllTextAsync(other, "Right\r\n[C]Shared\nNew\nAdded\n");
 		await app.ImportSongFilesAsync(song, [other], device);
 		Guid right = app.Database!.SongFiles.Single(file => file.Id != left).Id;
+		string before = await store.ReadDatabaseJsonAsync(book);
+		ChordDatabase database = DatabaseJson.Deserialize(before);
+		SongFile recovery = database.SongFiles.Single(file => file.Id == right);
+		DateTimeOffset edited = DateTimeOffset.Now.AddHours(-2);
+		DateTimeOffset preserved = edited.AddHours(1);
+		recovery.IsArchived = true;
+		recovery.ObservedWriteUtc = edited;
+		recovery.RecoveryVersion = new() { OriginalConflictingFileId = left, WinningFileId = left, RecoveredFromSyncUtc = preserved };
+		recovery.Revision.ModifiedUtc = preserved;
+		await store.CommitMetadataAsync(book, before, database);
+		await app.ReloadAsync();
 		BookSession session = new(app, store.GetDirectory(book), device);
-		SongVersionComparison text = await app.CompareSongVersionsAsync(song, left, right);
+		SongVersionComparison text = (await app.CompareSongVersionsAsync(song, left, right)).WithChronologicalOrder();
 		SongVersionComparisonPage textPage = new(text, session);
+		var captions = ((Microsoft.Maui.Controls.Grid)textPage.Content).Children.OfType<Microsoft.Maui.Controls.Grid>()
+			.SelectMany(grid => grid.Children.OfType<Microsoft.Maui.Controls.Label>()).Select(label => label.Text).ToArray();
+		if (captions.Length != 2 || !captions[0].Contains($"Recovery version · edited {edited.ToLocalTime():G}")
+			|| !captions[0].Contains($"Preserved by sync {preserved.ToLocalTime():G}") || !captions[1].Contains("Active · edited"))
+			throw new Exception("Recovery labels did not distinguish the original edit and sync preservation, or the current sheet was not on the right.");
 		await host.Navigation.PushModalAsync(textPage);
 		Microsoft.Maui.Controls.WebView textView = GetViews(textPage).Single();
 		CoreWebView2 textCore = await GetCoreAsync(textView);
@@ -42,6 +61,35 @@ internal static class NativeComparisonSmoke
 			throw new Exception("Comparison unexpectedly offered editing.");
 		using (FileStream capture = File.Create(Path.Combine(AppContext.BaseDirectory, "comparison-native-text.png")))
 			await textCore.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, capture.AsRandomAccessStream());
+		await host.Navigation.PopModalAsync();
+
+		// Use the same push/pop navigation as Manage Sheets and exercise the real confirmation dialog.
+		var manage = new Microsoft.Maui.Controls.ContentPage();
+		await host.Navigation.PushModalAsync(new Microsoft.Maui.Controls.NavigationPage(manage));
+		SongVersionComparisonPage resolvingPage = new(text, session);
+		await manage.Navigation.PushAsync(resolvingPage);
+		var header = ((Microsoft.Maui.Controls.Grid)resolvingPage.Content).Children.OfType<ScreenHeader>().Single();
+		var buttons = header.Actions.OfType<Microsoft.Maui.Controls.Button>().ToArray();
+		if (!buttons.Any(button => button.Text == "Copy Left Text") || !buttons.Any(button => button.Text == "Copy Right Text"))
+			throw new Exception("Copy actions did not identify that they copy text.");
+		var keep = buttons.Single(button => button.Text == "Keep Right");
+		await NativeSavedTabSmoke.WaitAsync(() => keep.IsEnabled && keep.Handler?.PlatformView is NativeButton);
+		var nativeKeep = (NativeButton)keep.Handler!.PlatformView!;
+		var keepPeer = new ButtonAutomationPeer(nativeKeep);
+		var invoke = (IInvokeProvider)keepPeer.GetPattern(PatternInterface.Invoke);
+		invoke.Invoke();
+		var dialog = await NativeSavedTabSmoke.FindDialogAsync(nativeKeep);
+		NativeSavedTabSmoke.Invoke(dialog, "Cancel");
+		await NativeSavedTabSmoke.WaitAsync(() => keep.IsEnabled);
+		if (resolvingPage.Completion.IsCompleted || manage.Navigation.NavigationStack.Last() != resolvingPage)
+			throw new Exception("Canceling Keep Right closed Compare Sheets.");
+		invoke.Invoke();
+		dialog = await NativeSavedTabSmoke.FindDialogAsync(nativeKeep);
+		NativeSavedTabSmoke.Invoke(dialog, "Keep Right");
+		await NativeSavedTabSmoke.WaitAsync(() => resolvingPage.Completion.IsCompleted);
+		if (!await resolvingPage.Completion || manage.Navigation.NavigationStack.Last() != manage
+			|| app.Database!.SongFiles.Single().Id != left)
+			throw new Exception("Confirming Keep Right did not return to the sheet list after saving.");
 		await host.Navigation.PopModalAsync();
 
 		string pdfA = Path.Combine(AppContext.BaseDirectory, "left.pdf"), pdfB = Path.Combine(AppContext.BaseDirectory, "right.pdf");

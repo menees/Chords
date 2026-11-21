@@ -25,6 +25,7 @@
 		<SupportedResourceLanguages>en-US;en-GB</SupportedResourceLanguages>
 		<SatelliteResourceLanguages>$(SupportedResourceLanguages)</SatelliteResourceLanguages>
 		<PublishDocumentationFiles>false</PublishDocumentationFiles>
+		<DefineConstants Condition="'$(ChordBookBrowseProfile)' == 'true'">$(DefineConstants);CHORDBOOK_BROWSE_PROFILE</DefineConstants>
 	</PropertyGroup>
 	<ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
 		<PackageReference Include="Microsoft.Identity.Client" />

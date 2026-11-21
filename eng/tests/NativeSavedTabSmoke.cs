@@ -74,7 +74,7 @@ internal static class NativeSavedTabSmoke
 
 	private static string? SelectedField(ComboBox combo) => (combo.SelectedItem as ComboBoxItem)?.Tag as string;
 
-	private static async Task<ContentDialog> FindDialogAsync(FrameworkElement root)
+	internal static async Task<ContentDialog> FindDialogAsync(FrameworkElement root)
 	{
 		ContentDialog? dialog = null;
 		await WaitAsync(() =>
@@ -93,14 +93,14 @@ internal static class NativeSavedTabSmoke
 			foreach (DependencyObject child in Descendants(VisualTreeHelper.GetChild(parent, index))) yield return child;
 	}
 
-	private static void Invoke(ContentDialog dialog, string caption)
+	internal static void Invoke(ContentDialog dialog, string caption)
 	{
 		Button button = Descendants(dialog).OfType<Button>().Single(button => Equals(button.Content, caption));
 		var peer = new ButtonAutomationPeer(button);
 		((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke();
 	}
 
-	private static async Task WaitAsync(Func<bool> ready)
+	internal static async Task WaitAsync(Func<bool> ready)
 	{
 		for (int attempt = 0; attempt < 100; attempt++)
 		{

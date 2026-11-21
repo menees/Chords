@@ -24,9 +24,13 @@ public partial class MainPage : ContentPage
 	private const int ArtistsTabIndex = 3;
 	private const int HistoryFlushSeconds = 30;
 	private readonly WindowsSongListPosition songListPosition = new();
+	private readonly SongGroupCollection songGroups = [];
+	private readonly Dictionary<string, Button> songJumpButtons = new(StringComparer.Ordinal);
+	private readonly WindowsSongSelection songSelection;
 	private readonly WindowsCatalogTextMeasure catalogTextMeasure = new();
 	private readonly Queue<string> pendingFiles = [];
 	private readonly HashSet<string> pendingFilePaths = new(StringComparer.OrdinalIgnoreCase);
+	private readonly Dictionary<(Guid Song, Guid? Instrument), int> quickTransposeOffsets = [];
 
 	private readonly IDispatcherTimer historyTimer;
 	private readonly IDispatcherTimer metronomeTimer;
@@ -43,7 +47,6 @@ public partial class MainPage : ContentPage
 	private IReadOnlyList<SetlistRow> allSetlists = [];
 	private IReadOnlyList<SongRow> allSongs = [];
 	private Guid? bulkTargetSetlistId;
-	private IReadOnlyList<SongGroup> songGroups = [];
 	private IReadOnlyList<SetlistGroup> setlistGroups = [];
 	private SetlistRow? currentSetlist;
 	private IReadOnlyList<SongRow> visibleSongs = [];
@@ -68,6 +71,9 @@ public partial class MainPage : ContentPage
 	private IReadOnlyList<Guid> performanceEntryIds = [];
 	private bool performanceLocked;
 	private Guid? instrumentOverride;
+	private Guid? quickTransposeBookId;
+	private (Guid Song, Guid? Instrument)? quickTransposeTarget;
+	private bool restoringQuickTranspose;
 	private Guid? instrumentSongId;
 	private Guid? instrumentEntryId;
 	private bool confirmingPerformanceExit;
@@ -82,6 +88,9 @@ public partial class MainPage : ContentPage
 	public MainPage(BookSession session, IWindowsPicker picker, IMetronomeEngine metronome)
 	{
 		this.InitializeComponent();
+		this.songSelection = new(this.SongList, this.SelectFromModifiedTap);
+		WindowsSearchClear.Configure(this.SongSearch);
+		WindowsSearchClear.Configure(this.SetlistSearch);
 		string[] songActions = ["Manage Sheets", "Display Settings", "Instrument Settings"];
 		this.PerformanceSongButton.MenuItems = [.. songActions
 			.Select(action => new FluentMenuItem(action, async () =>
@@ -93,6 +102,7 @@ public partial class MainPage : ContentPage
 			}))];
 		this.OpenBookButton.RecentBookSelected += async (_, book) => await this.OpenRecentBookAsync(book).ConfigureAwait(true);
 		this.documentViewer = new WindowsDocumentViewer(this.SongViewer);
+		this.PerformanceHeader.ActionSizeChanged += (_, _) => this.UpdatePerformanceToolbar();
 		this.QuickNotation.ItemsSource = new[] { "Default", "Letter", "Nashville", "Roman" };
 		this.QuickNotation.SelectedIndex = 0;
 		this.session = session;
@@ -408,9 +418,29 @@ public partial class MainPage : ContentPage
 		}
 		else if (e.CurrentSelection.Count > 0 && e.CurrentSelection[0] is SongRow song)
 		{
-			this.performanceSetlistId = null;
-			this.performanceEntryIds = [];
-			await this.ShowSongAsync(song, this.visibleSongs, this.FindVisibleSongIndex(song.Id), null).ConfigureAwait(true);
+			if (WindowsKeyboardState.IsSelectionModifierDown || this.songSelection.HasModifiedPress)
+			{
+				this.BeginSongSelectionCore(null, preserveSelection: true);
+			}
+			else
+			{
+				this.performanceSetlistId = null;
+				this.performanceEntryIds = [];
+				await this.ShowSongAsync(song, this.visibleSongs, this.FindVisibleSongIndex(song.Id), null).ConfigureAwait(true);
+			}
+		}
+	}
+
+	private void SelectFromModifiedTap(IReadOnlyList<SongRow> rows)
+	{
+		if (!this.bookMutationInProgress && !this.editingSetlist && this.ManagementSurface.IsVisible)
+		{
+			if (!this.selectingSongs)
+			{
+				this.BeginSongSelectionCore(null, preserveSelection: true);
+			}
+
+			this.SongList.UpdateSelectedItems([.. rows]);
 		}
 	}
 
@@ -428,15 +458,17 @@ public partial class MainPage : ContentPage
 				SetlistRow? target = this.bulkTargetSetlistId is Guid targetId
 					? this.session.GetSetlists().SingleOrDefault(setlist => setlist.Id == targetId)
 					: await this.ChooseSetlistAsync().ConfigureAwait(true);
-				if (target is not null)
+				Guid[] songIds = [.. selected.Select(song => song.Id)];
+				SetlistEdit? draft = this.setlistEdit?.Id == target?.Id ? this.setlistEdit : null;
+				if (target is not null && await SetlistAddition.ConfirmAsync(this, this.session, target, songIds, draft).ConfigureAwait(true))
 				{
-					if (this.setlistEdit is SetlistEdit draft && draft.Id == target.Id)
+					if (draft is not null)
 					{
-						draft.AddSongs(selected.Select(song => song.Id));
+						draft.AddSongs(songIds);
 					}
 					else
 					{
-						_ = await this.session.AddSongsToSetlistAsync(target.Id, [.. selected.Select(song => song.Id)]).ConfigureAwait(true);
+						_ = await this.session.AddSongsToSetlistAsync(target.Id, songIds).ConfigureAwait(true);
 					}
 
 					this.EndSongSelection();
@@ -491,7 +523,7 @@ public partial class MainPage : ContentPage
 			string? name = await this.DisplayPromptAsync(
 				"New Setlist",
 				"Enter a name for the setlist.",
-				initialValue: "New Setlist").ConfigureAwait(true);
+				placeholder: "New Setlist").ConfigureAwait(true);
 			if (string.IsNullOrWhiteSpace(name))
 			{
 				this.Status.Text = "New Setlist canceled.";
@@ -607,10 +639,10 @@ public partial class MainPage : ContentPage
 		{
 			await this.RunBookMutationAsync(async () =>
 			{
+				SongRow song = this.performanceSongs[this.currentSongIndex];
 				SetlistRow? target = await this.ChooseSetlistAsync().ConfigureAwait(true);
-				if (target is not null)
+				if (target is not null && await SetlistAddition.ConfirmAsync(this, this.session, target, [song.Id]).ConfigureAwait(true))
 				{
-					SongRow song = this.performanceSongs[this.currentSongIndex];
 					_ = await this.session.AddSongToSetlistAsync(target.Id, song.Id).ConfigureAwait(true);
 					this.RefreshSetlists(target.Id);
 					this.Status.Text = $"Added {song.Title} to {target.Name}.";
@@ -701,12 +733,28 @@ public partial class MainPage : ContentPage
 			else if (TextViewerBridge.IsReadyMessage(e.Url, this.viewerGeneration))
 			{
 				this.viewerReady = true;
+				SongBrowserProfile.Mark("chart ready message");
+				this.ViewerLoading.IsVisible = false;
 				this.FocusSongViewer();
 			}
 			else if (this.currentPositionKey is not null && this.session.Database is not null
 				&& TextViewerBridge.TryReadPosition(e.Url, this.viewerGeneration, out DocumentViewerPosition? position))
 			{
 				this.positionStore.GetHistory(this.session.Database.Id).Record(this.currentPositionKey, position!);
+			}
+		}
+		else if (this.documentViewer.TryGetExternalLink(e.Url, out Uri? link))
+		{
+			e.Cancel = true;
+			if (this.PerformanceSurface.IsVisible)
+			{
+				await this.RunUiOperationAsync(async () =>
+				{
+					if (!await Launcher.Default.TryOpenAsync(link).ConfigureAwait(true))
+					{
+						this.Status.Text = "The link could not be opened in the default browser.";
+					}
+				}).ConfigureAwait(true);
 			}
 		}
 		else
@@ -722,13 +770,23 @@ public partial class MainPage : ContentPage
 		this.ApplyViewerTheme();
 		if (this.PerformanceSurface.IsVisible && e.Result == WebNavigationResult.Success)
 		{
+			int generation = this.viewerGeneration;
 			this.viewerReady = this.showingHtmlChart;
 			if (this.showingHtmlChart)
 			{
 				await this.RunUiOperationAsync(this.SyncSongViewerPageHeightAsync).ConfigureAwait(true);
+				if (generation == this.viewerGeneration && this.viewerReady)
+				{
+					SongBrowserProfile.Mark("chart navigation and sizing complete");
+					this.ViewerLoading.IsVisible = false;
+				}
 			}
 
 			this.FocusSongViewer();
+		}
+		else if (this.ViewerLoading.IsVisible && e.Result == WebNavigationResult.Failure)
+		{
+			this.ViewerLoading.Text = "The sheet could not be displayed.";
 		}
 	}
 
@@ -752,12 +810,10 @@ public partial class MainPage : ContentPage
 		if (this.CurrentCustomTab is { IsSupported: false })
 		{
 			this.visibleSongs = [];
-			this.songGroups = [];
 			this.SongHeader.IsVisible = false;
 			SetSongColumns(this.SongHeader, [], this.catalogTextMeasure);
-			this.SongList.ItemsSource = this.songGroups;
-			this.JumpLetters.Children.Clear();
-			this.SongJumps.IsVisible = false;
+			this.UpdateSongList(this.SongList.IsGrouped, []);
+			this.UpdateSongJumps([]);
 			this.Status.Text = "This saved tab uses a filter, grouping or sort not yet supported by this client.";
 		}
 		else
@@ -769,53 +825,96 @@ public partial class MainPage : ContentPage
 	private void ApplySupportedFilter(string? query)
 	{
 		int tab = this.ManagementTabs.SelectedIndex;
-		this.visibleSongs = tab == RecentTabIndex
-			? this.session.SearchRecentSongs(query, this.ShowArchived.IsChecked)
-			: this.session.SearchSongs(query, this.ShowArchived.IsChecked);
+		bool useLegacySyntax = this.CurrentCustomTab is { UseLegacySearchSyntax: true } savedTab && query == savedTab.Search;
+		try
+		{
+			SongBrowserProfile.Mark("filter started");
+			IReadOnlyList<SongRow> songs = tab == RecentTabIndex
+				? this.session.SearchRecentSongs(query, this.ShowArchived.IsChecked)
+				: this.session.SearchSongs(query, this.ShowArchived.IsChecked, useLegacySyntax);
+			SongBrowserProfile.Mark("query and row projection complete");
+			this.ShowFilteredSongs(songs, tab);
+		}
+		catch (FormatException error)
+		{
+			this.Status.Text = error.Message;
+		}
+	}
+
+	private void ShowFilteredSongs(IReadOnlyList<SongRow> songs, int tab)
+	{
+		string? grouping = this.SongGrouping;
+		IReadOnlyList<SongRow> previous = this.visibleSongs;
+		this.visibleSongs = songs;
 		if (this.CurrentViewSort is { Field: string field } sort)
 		{
 			this.visibleSongs = this.session.SortSongs(this.visibleSongs, field, sort.Descending);
 		}
 
-		if (tab == RecentTabIndex)
+		SongBrowserProfile.Mark("sort complete");
+		IReadOnlyList<SongGroup> groups = this.CreateSongGroups(tab, grouping);
+		if (grouping is not null && tab != RecentTabIndex)
 		{
-			this.songGroups = this.visibleSongs.Count == 0 ? [] : [new SongGroup("Recently opened or imported", this.visibleSongs)];
+			this.visibleSongs = [.. groups.SelectMany(group => group).DistinctBy(song => song.Id)];
 		}
-		else if (this.SongGrouping is null)
+
+		SongBrowserProfile.Mark("grouping complete");
+		if (previous.SequenceEqual(this.visibleSongs))
 		{
-			this.songGroups = [];
-		}
-		else if (this.SongGrouping is string grouping && grouping != "title")
-		{
-			Dictionary<Guid, SongRow> rows = this.visibleSongs.ToDictionary(song => song.Id);
-			this.songGroups = [.. this.session.GroupSongs([.. this.visibleSongs.Select(song => song.Id)], grouping)
-				.Select(group => new SongGroup(group.Name, group.SongIds.Select(id => rows[id])))];
+			this.visibleSongs = previous;
 		}
 		else
 		{
-			this.songGroups = [.. this.visibleSongs
+			SetSongColumns(this.SongHeader, this.visibleSongs.Select(song => (song, song.Indicators)), this.catalogTextMeasure);
+		}
+
+		this.SongHeader.IsVisible = this.visibleSongs.Count > 0;
+		SongBrowserProfile.Mark("column sizing requested");
+		this.UpdateSongList(tab == RecentTabIndex || grouping is not null, groups);
+		SongBrowserProfile.Mark("list binding complete");
+		this.RefreshJumpLetters();
+		this.Status.Text = $"Showing {this.visibleSongs.Count:N0} of {this.allSongs.Count:N0} songs.";
+		SongBrowserProfile.Mark("jump controls and status complete");
+	}
+
+	private IReadOnlyList<SongGroup> CreateSongGroups(int tab, string? grouping)
+	{
+		IReadOnlyList<SongGroup> groups = [];
+		if (tab == RecentTabIndex)
+		{
+			groups = this.visibleSongs.Count == 0 ? [] : [new SongGroup("Recently opened or imported", this.visibleSongs)];
+		}
+		else if (grouping == "title")
+		{
+			groups = [.. this.visibleSongs
 				.GroupBy(song => GetSectionKey(song.Title), StringComparer.Ordinal)
 				.Select(group => new SongGroup(group.Key, group))
 				.OrderBy(group => group.Key == "#" ? 0 : 1).ThenBy(group => group.Key, StringComparer.Ordinal)];
 		}
-
-		if (this.SongGrouping is not null && tab != RecentTabIndex)
+		else if (grouping is not null)
 		{
-			this.visibleSongs = [.. this.songGroups.SelectMany(group => group).DistinctBy(song => song.Id)];
+			Dictionary<Guid, SongRow> rows = this.visibleSongs.ToDictionary(song => song.Id);
+			groups = [.. this.session.GroupSongs([.. this.visibleSongs.Select(song => song.Id)], grouping)
+				.Select(group => new SongGroup(group.Name, group.SongIds.Select(id => rows[id])))];
 		}
 
-		bool grouped = tab == RecentTabIndex || this.SongGrouping is not null;
+		return groups;
+	}
+
+	private void UpdateSongList(bool grouped, IReadOnlyList<SongGroup> groups)
+	{
 		if (this.SongList.IsGrouped != grouped)
 		{
 			this.SongList.ItemsSource = null;
 			this.SongList.IsGrouped = grouped;
 		}
 
-		SetSongColumns(this.SongHeader, this.visibleSongs.Select(song => (song, song.Indicators)), this.catalogTextMeasure);
-		this.SongHeader.IsVisible = this.visibleSongs.Count > 0;
-		this.SongList.ItemsSource = grouped ? this.songGroups : this.visibleSongs;
-		this.RefreshJumpLetters();
-		this.Status.Text = $"Showing {this.visibleSongs.Count:N0} of {this.allSongs.Count:N0} songs.";
+		this.songGroups.Update(groups);
+		System.Collections.IEnumerable source = grouped ? this.songGroups : this.visibleSongs;
+		if (!ReferenceEquals(this.SongList.ItemsSource, source))
+		{
+			this.SongList.ItemsSource = source;
+		}
 	}
 
 	private void ApplySetlistFilter(string? query)
@@ -854,23 +953,33 @@ public partial class MainPage : ContentPage
 		this.Status.Text = $"Showing {this.visibleSetlists.Count:N0} of {this.allSetlists.Count:N0} setlists.";
 	}
 
-	private void BeginSongSelection(Guid? targetSetlistId)
+	private void BeginSongSelection(Guid? targetSetlistId) => this.BeginSongSelectionCore(targetSetlistId, preserveSelection: false);
+
+	private void BeginSongSelectionCore(Guid? targetSetlistId, bool preserveSelection)
 	{
 		this.bulkTargetSetlistId = targetSetlistId;
 		this.selectingSongs = true;
+		this.NewSongButton.IsEnabled = false;
 		this.SongSearch.IsEnabled = false;
 		this.ShowArchived.IsEnabled = false;
 		this.SongToolbar.IsVisible = false;
 		this.SongSelectionToolbar.IsVisible = true;
-		this.SongList.SelectionMode = SelectionMode.Multiple;
-		this.SongList.SelectedItems = [];
+
+		// Keep the native mode and first Shift-click anchor intact while exposing the selection tools.
+		this.songSelection.ShowCheckBoxes(true);
+		if (!preserveSelection)
+		{
+			this.SongList.UpdateSelectedItems([]);
+		}
+
+		HashSet<SongRow> selected = [.. this.SongList.SelectedItems.OfType<SongRow>()];
 		foreach (SongRow song in this.visibleSongs)
 		{
 			song.IsSelectionMode = true;
-			song.IsSelected = false;
+			song.IsSelected = selected.Contains(song);
 		}
 
-		this.SelectedSongCount.Text = "0 songs selected";
+		this.SelectedSongCount.Text = $"{selected.Count:N0} song{(selected.Count == 1 ? string.Empty : "s")} selected";
 		this.UpdateSongSelectionActions();
 		this.UpdateBackButton();
 	}
@@ -895,7 +1004,7 @@ public partial class MainPage : ContentPage
 			string? name = await this.DisplayPromptAsync(
 				"New Setlist",
 				"Enter a name for the new setlist.",
-				initialValue: "New Setlist").ConfigureAwait(true);
+				placeholder: "New Setlist").ConfigureAwait(true);
 			if (!string.IsNullOrWhiteSpace(name))
 			{
 				Guid id = await this.session.CreateSetlistAsync(name).ConfigureAwait(true);
@@ -931,13 +1040,14 @@ public partial class MainPage : ContentPage
 			song.IsSelected = false;
 		}
 
-		this.SongList.SelectedItems = [];
-		this.SongList.SelectionMode = SelectionMode.Single;
+		this.SongList.UpdateSelectedItems([]);
+		this.songSelection.ShowCheckBoxes(false);
 		this.SongSelectionToolbar.IsVisible = false;
 		this.SongToolbar.IsVisible = true;
 		this.SongSearch.IsEnabled = true;
 		this.ShowArchived.IsEnabled = true;
 		this.selectingSongs = false;
+		this.NewSongButton.IsEnabled = !this.editingSetlist && !this.bookMutationInProgress;
 		this.bulkTargetSetlistId = null;
 		this.UpdateBackButton();
 	}
@@ -955,14 +1065,17 @@ public partial class MainPage : ContentPage
 		// Hiding the native WebView can raise SizeChanged while its browser is being detached.
 		this.viewerGeneration++;
 		this.viewerReady = false;
+		this.ViewerLoading.IsVisible = false;
 		this.documentViewer.Clear();
 		this.positionStore.Flush();
 		this.currentPositionKey = null;
+		this.quickTransposeTarget = null;
 		this.showingHtmlChart = false;
+		this.UpdatePerformanceToolbar();
 		this.PerformanceSurface.IsVisible = false;
 		this.metronomeTimer.Stop();
 		this.ManagementSurface.IsVisible = true;
-		this.SongList.SelectedItem = null;
+		this.SongList.UpdateSelectedItems([]);
 		this.SetlistEntries.SelectedItem = null;
 		if (this.ManagementTabs.SelectedIndex == RecentTabIndex && this.session.Database is not null)
 		{
@@ -971,6 +1084,9 @@ public partial class MainPage : ContentPage
 
 		this.songListPosition.Restore(this.SongList);
 		this.UpdateBackButton();
+		CollectionView browser = this.SetlistSurface.IsVisible
+			? (this.SetlistDetail.IsVisible ? this.SetlistEntries : this.SetlistList) : this.SongList;
+		WindowsBackNavigation.FocusAfterBack(browser);
 	}
 
 	private void FocusSongViewer()
@@ -1000,6 +1116,10 @@ public partial class MainPage : ContentPage
 		this.ApplyFilter(this.SongSearch.Text);
 		this.Status.Text = $"{status} {this.allSongs.Count:N0} song(s).";
 		this.fileOpeningReady = true;
+		if (this.allSongs.Count > 0)
+		{
+			this.documentViewer.QueueBrowserWarmUp();
+		}
 	}
 
 	private void RefreshSetlists(Guid? selectedId = null)
@@ -1116,29 +1236,92 @@ public partial class MainPage : ContentPage
 
 	private void RefreshJumpLetters()
 	{
-		this.JumpLetters.Children.Clear();
-		this.SongJumps.IsVisible = false;
-		bool letterJumps = this.SongGrouping is "artist" or "tag" or "genre";
-		IEnumerable<SongGroup> jumps = this.ManagementTabs.SelectedIndex == RecentTabIndex ? []
-			: letterJumps ? this.songGroups.DistinctBy(group => GetSectionKey(group.Key)) : this.songGroups;
-		foreach (SongGroup group in jumps)
+		string? grouping = this.SongGrouping;
+		IEnumerable<(string Label, SongRow Song, SongGroup? Group)> jumps = [];
+		if (this.ManagementTabs.SelectedIndex != RecentTabIndex)
 		{
-			Button button = new()
+			if (grouping is not null)
 			{
-				Text = letterJumps ? GetSectionKey(group.Key) : group.Key,
-				CommandParameter = group,
-				Padding = 0,
-				HeightRequest = JumpButtonHeight,
-				MinimumHeightRequest = JumpButtonHeight,
-				FontSize = JumpButtonFontSize,
-				BackgroundColor = Colors.Transparent,
-			};
-			button.SetDynamicResource(Button.TextColorProperty, "AppText");
-			SemanticProperties.SetDescription(button, $"Jump to songs beginning with {group.Key}");
-			button.Clicked += this.HandleJumpLetterClicked;
-			this.JumpLetters.Children.Add(button);
-			this.SongJumps.IsVisible = true;
+				bool letterJumps = grouping is "artist" or "tag" or "genre";
+				jumps = this.songGroups.Select(group => (Label: letterJumps ? GetSectionKey(group.Key) : group.Key, group[0], (SongGroup?)group))
+					.DistinctBy(jump => jump.Label);
+			}
+			else if (this.CurrentViewSort?.Field is "title" or "artist" or "tag" or "genre" or "key")
+			{
+				jumps = this.visibleSongs.Select(song => (Label: GetSectionKey(song.Title), song, (SongGroup?)null))
+					.DistinctBy(jump => jump.Label).OrderBy(jump => jump.Label, StringComparer.Ordinal);
+			}
 		}
+
+		this.UpdateSongJumps(jumps);
+	}
+
+	private void UpdateSongJumps(IEnumerable<(string Label, SongRow Song, SongGroup? Group)> jumps)
+	{
+		IList<IView> children = this.JumpLetters.Children;
+		HashSet<string> active = new(StringComparer.Ordinal);
+		List<Button> ordered = [];
+		foreach ((string label, SongRow song, SongGroup? group) in jumps)
+		{
+			if (!this.songJumpButtons.TryGetValue(label, out Button? button))
+			{
+				button = this.CreateSongJumpButton(label);
+				this.songJumpButtons.Add(label, button);
+			}
+
+			active.Add(label);
+			ordered.Add(button);
+			button.CommandParameter = (song, group);
+			button.IsVisible = true;
+		}
+
+		bool removed = false;
+		foreach ((string label, Button button) in this.songJumpButtons)
+		{
+			if (!active.Contains(label))
+			{
+				button.CommandParameter = null;
+				if (label.Length == 1 && (label[0] is '#' or (>= 'A' and <= 'Z')))
+				{
+					button.IsVisible = false;
+				}
+				else
+				{
+					this.songJumpButtons.Remove(label);
+					removed = true;
+				}
+			}
+		}
+
+		if (removed || !children.OfType<Button>().Where(button => button.IsVisible).SequenceEqual(ordered))
+		{
+			children.Clear();
+			foreach (Button button in ordered)
+			{
+				children.Add(button);
+			}
+
+			foreach (Button button in this.songJumpButtons.Values.Where(button => !button.IsVisible))
+			{
+				children.Add(button);
+			}
+		}
+
+		this.SongJumps.IsVisible = ordered.Count > 0;
+	}
+
+	private Button CreateSongJumpButton(string label)
+	{
+		Button button = new()
+		{
+			Text = label, Padding = 0, HeightRequest = JumpButtonHeight, MinimumHeightRequest = JumpButtonHeight,
+			FontSize = JumpButtonFontSize, BackgroundColor = Colors.Transparent,
+		};
+		button.SetDynamicResource(Button.TextColorProperty, "AppText");
+		string target = label == "#" ? "titles or groups beginning with a number or symbol" : label;
+		SemanticProperties.SetDescription(button, $"Jump to {target}");
+		button.Clicked += this.HandleJumpLetterClicked;
+		return button;
 	}
 
 	private void RefreshSetlistJumpLetters()
@@ -1165,9 +1348,10 @@ public partial class MainPage : ContentPage
 
 	private void HandleJumpLetterClicked(object? sender, EventArgs e)
 	{
-		if (sender is Button { CommandParameter: SongGroup group } && group.Count > 0)
+		if (sender is Button { CommandParameter: ValueTuple<SongRow, SongGroup?> target })
 		{
-			this.SongList.ScrollTo(group[0], group, ScrollToPosition.Start, animate: false);
+			this.songListPosition.Cancel();
+			this.SongList.ScrollTo(target.Item1, target.Item2, ScrollToPosition.Start, animate: false);
 		}
 	}
 
@@ -1209,15 +1393,55 @@ public partial class MainPage : ContentPage
 
 	private async void HandleQuickDisplayChanged(object? sender, EventArgs e)
 	{
-		if (this.PerformanceSurface.IsVisible && this.showingHtmlChart && !this.performanceLocked
+		if (!this.restoringQuickTranspose && this.PerformanceSurface.IsVisible && this.showingHtmlChart && !this.performanceLocked
 			&& this.currentSongIndex >= 0 && this.currentSongIndex < this.performanceSongs.Count)
 		{
+			if (ReferenceEquals(sender, this.QuickTranspose) && this.quickTransposeTarget is { } target)
+			{
+				int offset = this.QuickTranspose.Offset;
+				if (offset == 0)
+				{
+					this.quickTransposeOffsets.Remove(target);
+				}
+				else
+				{
+					this.quickTransposeOffsets[target] = offset;
+				}
+			}
+
 			await this.ShowSongAsync(
 				this.performanceSongs[this.currentSongIndex],
 				this.performanceSongs,
 				this.currentSongIndex,
 				this.performanceContextName,
 				displayOnly: true).ConfigureAwait(true);
+		}
+	}
+
+	private int GetQuickTransposeOffset((Guid Song, Guid? Instrument) target)
+	{
+		Guid bookId = this.session.Database!.Id;
+		if (this.quickTransposeBookId != bookId)
+		{
+			this.quickTransposeBookId = bookId;
+			this.quickTransposeOffsets.Clear();
+		}
+
+		return this.quickTransposeOffsets.GetValueOrDefault(target);
+	}
+
+	private void UpdateQuickTranspose((Guid Song, Guid? Instrument) target, string? baseKey, int offset)
+	{
+		this.quickTransposeTarget = target;
+		this.restoringQuickTranspose = true;
+		try
+		{
+			this.QuickTranspose.OriginalKey = baseKey;
+			this.QuickTranspose.Offset = offset;
+		}
+		finally
+		{
+			this.restoringQuickTranspose = false;
 		}
 	}
 
@@ -1262,16 +1486,20 @@ public partial class MainPage : ContentPage
 				? this.session.GetSetlistEntrySettings(setlist, entry).InstrumentProfileId : null;
 			Guid? effectiveInstrument = this.instrumentOverride ?? entryInstrument
 				?? this.session.Instruments.ResolveInstrument(song.Id, this.session.ActiveInstrumentId);
+			var transposeTarget = (song.Id, effectiveInstrument);
+			int transposeOffset = this.GetQuickTransposeOffset(transposeTarget);
 			this.QuickInstrument.Update(assigned, this.session.Instruments.GetProfiles().FirstOrDefault(profile => profile.Id == effectiveInstrument));
 			this.QuickInstrument.IsEnabled = !this.performanceLocked;
+			SongBrowserProfile.Mark("presentation requested");
 			SongPresentation presentation = await this.session.GetPresentationAsync(
 				song.Id,
 				setlistId: this.performanceSetlistId,
 				entryId: entryId,
 				notationOverride: this.QuickNotation.SelectedIndex > 0 ? (string)this.QuickNotation.SelectedItem : null,
-				transposeOffset: this.QuickTranspose.Offset,
+				transposeOffset: transposeOffset,
 				instrumentOverride: this.instrumentOverride,
 				sheetOverride: this.openedSheetId).ConfigureAwait(true);
+			SongBrowserProfile.Mark("presentation returned");
 			if (generation == this.viewerGeneration)
 			{
 				this.viewerReady = false;
@@ -1279,13 +1507,15 @@ public partial class MainPage : ContentPage
 				this.currentSongIndex = index;
 				this.performanceContextName = contextName;
 				this.PerformanceTitle.Text = presentation.Title;
-				this.QuickTranspose.OriginalKey = presentation.OriginalKey;
-				this.PerformancePosition.Text = this.currentSongIndex >= 0
-					? $"{(contextName is null ? string.Empty : contextName + " · ")}{this.currentSongIndex + 1:N0} / {context.Count:N0}"
-					: string.Empty;
+				this.UpdateQuickTranspose(transposeTarget, presentation.OriginalKey, transposeOffset);
+				this.PerformanceContext.Text = contextName is null ? string.Empty : contextName + " ·";
+				this.PerformanceContext.IsVisible = contextName is not null;
+				this.PerformancePosition.Text = this.currentSongIndex >= 0 ? $"{this.currentSongIndex + 1:N0} / {context.Count:N0}" : string.Empty;
 				this.PreviousSongButton.IsEnabled = this.currentSongIndex > 0;
 				this.NextSongButton.IsEnabled = this.currentSongIndex >= 0 && this.currentSongIndex + 1 < context.Count;
 				this.ManagementSurface.IsVisible = false;
+				this.ViewerLoading.Text = "Opening sheet…";
+				this.ViewerLoading.IsVisible = true;
 				this.PerformanceSurface.IsVisible = true;
 				this.metronomeTimer.Start();
 				this.UpdateScreenPolicy();
@@ -1293,6 +1523,7 @@ public partial class MainPage : ContentPage
 				if (generation == this.viewerGeneration)
 				{
 					this.showingHtmlChart = presentation.PdfPath is null;
+					this.UpdatePerformanceToolbar();
 					this.QuickNotation.IsEnabled = this.showingHtmlChart && !this.performanceLocked;
 					this.QuickTranspose.IsEnabled = this.QuickNotation.IsEnabled;
 					Func<Stream>? openPdf = presentation.PdfPath is string path
@@ -1301,7 +1532,7 @@ public partial class MainPage : ContentPage
 					DocumentViewerPosition? savedPosition = restorePosition
 						? this.positionStore.GetHistory(this.session.Database!.Id).Find(this.currentPositionKey) : null;
 					DocumentViewerContent content = new(presentation.Html, openPdf, savedPosition, this.session.Database!.BookSettings.InputBindings);
-					await this.documentViewer.LoadAsync(content, generation, startAtEnd).ConfigureAwait(true);
+					await this.LoadPerformanceSheetAsync(content, generation, startAtEnd).ConfigureAwait(true);
 					if (generation == this.viewerGeneration)
 					{
 						this.Status.Text = "Showing the selected sheet.";
@@ -1333,6 +1564,20 @@ public partial class MainPage : ContentPage
 				}
 			}
 		}).ConfigureAwait(true);
+	}
+
+	private async Task LoadPerformanceSheetAsync(DocumentViewerContent content, int generation, bool startAtEnd)
+	{
+		try
+		{
+			SongBrowserProfile.Mark("document load requested");
+			await this.documentViewer.LoadAsync(content, generation, startAtEnd).ConfigureAwait(true);
+		}
+		catch (Exception error) when (generation == this.viewerGeneration)
+		{
+			this.ViewerLoading.Text = error.Message;
+			throw;
+		}
 	}
 
 	private int FindSetlistEntryIndex(Guid entryId)

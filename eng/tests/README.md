@@ -20,7 +20,7 @@ It also checks the production display preview at 12/18/28 px: chord symbols rema
 visible with diagrams disabled, the preview includes minor/major-seventh chords,
 and only a standalone dominant 7 has smaller, raised browser geometry; minor 7 and major-seventh triangles remain baseline text. Captures retain
 each font-size/diagram combination. It also tests the production tablature stylesheet and proves the fixture catches
-the original individual-line scrollbar regression. JavaScript assertions execute
+the original individual-line scrollbar regression. Parser/formatter regressions cover literal tab environments, spaces, tabs, blank lines and embedded markup. The native pagination fixture checks complete explicit and implicit passages at 18/28 px, multiple columns/pages, tall-passage scrolling and resizing back to a full-height passage. Captures retain those layouts. JavaScript assertions execute
 inside WebView2; the test runner and PDF generator are .NET. The editor checks also verify that Ctrl+S consumes the browser shortcut and sends one Save request without modifying the buffer. The full-editor metadata fixture also verifies metadata Save/return and unchanged authored text/hash. Physical keyboard/touch and Surface acceptance remain separate.
 
 The script prints the temporary fixture/capture directory. These checks do not
@@ -136,9 +136,31 @@ by the application/database test suites.
 
 Run `eng/tests/Test-NativeSetlist.ps1` to exercise the compiled production MainPage and native handlers with an isolated synthetic book. The fixture verifies stable Sort by Name with repeated occurrences, no writes before Save, return to the current setlist, the editor Back/Save controls, Keep Editing, staged Add Songs, Add Songs cancel, Discard Changes, unchanged Back and draft retention/retry after a deliberately locked-catalog save failure. Captures include the editor and narrow detail view. It uses a separate WebView profile, explicit synthetic device identity and no live account or personal book. This supplements application tests for draft validation/concurrency, locked assets, 10,000 entries and bidirectional named sheet/setlist sync reports; it does not establish Surface touch or physical two-PC acceptance.
 
+Run `eng/tests/Test-NativeSetlist.ps1 -BrowseBenchmark` for the separate Release Windows browsing benchmark. It creates a disposable 10,000-song book with managed text sheets and drives the production list at 1100 × 800 DIP. Timings include the first WinUI frame with the expected visible row after setting the search control’s final text, clearing the filter, or applying the same sort preference as the Sort View dialog. It also records cold and cached chart opens, synthetic Page Down/Up through the production viewer input bridge, and checks that browsing and flushing access history leave the catalog bytes and write time unchanged. Use the reported samples, medians, maxima, and counts under budget to compare runs on the same device. The fixture uses no physical pedal or personal book.
+
+To run it on a Surface or another Windows PC, build the ZIP on the development PC with
+`eng/tests/Test-NativeSetlist.ps1 -PackageBrowseBenchmark`. Use `-RuntimeIdentifier win-arm64`
+for an ARM64 Surface. Copy the resulting ZIP from `artifacts` and extract it to a writable local
+folder outside OneDrive. Double-click **Run Benchmark.cmd** and leave the benchmark window visible.
+The runner shows the sheet count as it generates a private book in Windows' temporary folder.
+It opens `result.txt` when finished. Use the report to compare timings or to see the last completed
+step if the run fails. The launcher opens `trace.txt` if the process exits before writing a report.
+The destination PC needs WebView2. The package includes .NET and the Windows App SDK.
+
+Add `-ProfileBrowseBenchmark` to either benchmark command to record phase timings
+in the same report. The portable profile ZIP starts with `ChordBook-BrowseProfile`.
+It records query and row projection, sorting, grouping, column sizing kickoff,
+list binding, jump controls, and the first visible WinUI frame. For chart opens
+it records presentation work, the WebView2 navigation request, viewer readiness,
+and the first WinUI frame with the loading label cleared. Deferred sizing may
+overlap the wait for the first frame. Use equivalent profile runs for timing
+comparisons. The checkpoints are compiled out of ordinary Windows builds.
+
 The same native fixture exercises the production OutputEditor/Windows handler used by the sync report: long initial output, manual scrolling while idle, appended lines, complete report replacement, rapid updates, clearing, short reports and subsequent long output. It checks the native ScrollViewer offset against its measured bottom after layout. It also opens the shared cloud sync page with an in-memory provider, checks the provider labels and report, verifies the rendered native progress track and indicator above the report, and checks that the bar hides after completion and an already-up-to-date sync. The fixture uses no live cloud account.
 
 ## View date sorting
+
+The native setlist fixture verifies Editor Defaults save/reopen, long/short ChordPro conversion with Undo, Read/Write Song Details arrows without an extra gap, Broom Clean with a rendered 8-DIP gap, and the trailing ReadingList preview button. It uses thread-local modifier state plus native row selection to check Ctrl/Shift entry in grouped and flat lists, and messages sent to the fixture's own input window for Alt+Left. Back is checked from selection, focused setlist entries, formatted charts, PDFs and the song editor, including CodeMirror focus, an explicitly handled key and pending-change Keep Editing/Discard. The range check holds Shift from initial native selection through two native Down keys without releasing it, verifies all three songs and keeps the native mode unchanged. Additional row-tap checks begin with no native selection event, enter Select with Shift, extend to three songs and shorten the range from the same anchor. The song/setlist/overview sequence waits for focus to reach a visible row or the visible Back button, then sends the second Back without manually refocusing. The PDF performance toolbar collapses its complete text-display group at a narrower width, stays on one row and restores the controls when a text chart opens. Viewer checks assert browser shortcuts are disabled, dispatch the DOM Back gesture through the installed host message handler, and retain PDF Page Up/Down. A no-change Write action must keep the editor open and leave its text intact. These scoped checks do not establish physical keyboard or mouse acceptance.
 
 The native setlist fixture also exercises the production Sort View dialog and browser: date choices, ascending/descending draft, Apply/Cancel/Default, flat chronological Songs without letter jumps, retained search, per-view isolation, local settings across BookSession recreation, access dates after history reload and unchanged catalog bytes. It cleans up only synthetic book preference keys. Date choices in New/Edit Tab are covered by the native metadata fixture. Unit regressions cover UUID creation timestamps/unknown legacy IDs, UTC chronological comparison, missing-last and stable ties, live date overrides, date saved-tab round trips, locked assets, history timestamps beyond the last 100 Recent entries and deleted-ID pruning.
 

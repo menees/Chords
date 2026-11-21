@@ -35,6 +35,41 @@ public class TablatureLineTests
 	}
 
 	[TestMethod]
+	[DataRow("{sot}", "{eot}")]
+	[DataRow("{start_of_tab}", "  { end_of_tab }  ")]
+	[DataRow("{SOT}", "{EOT}")]
+	public void ExplicitTabPreservesAllLiteralWhitespaceAndSyntax(string start, string end)
+	{
+		string[] expected =
+		[
+			"       C   F   Gs  G   Am  ",
+			"\tE--|---3---3---3---3---0--     X=Mute ",
+			"[C] is literal tab text",
+			"(Literal tab instructions)  ",
+			"{title: Literal tab text}",
+			string.Empty,
+			" \t ",
+			"  <marker> & text  ",
+		];
+		foreach (DocumentParser parser in new[] { new DocumentParser(), new(DocumentParser.ChordProLineParsers) })
+		{
+			Document doc = Document.Parse(string.Join("\n", new[] { start }.Concat(expected).Concat([end, "Outside tab"])), parser);
+			Section tab = doc.Entries[0].ShouldBeOfType<Section>();
+			tab.Entries.OfType<TablatureLine>().Select(line => line.Text).ShouldBe(expected);
+			tab.Entries.Count.ShouldBe(expected.Length + 2);
+			tab.Entries[^1].ShouldBeOfType<ChordProDirectiveLine>().ShortName.Equals("eot", StringComparison.OrdinalIgnoreCase).ShouldBeTrue();
+			doc.Entries[^1].ShouldBeOfType<LyricLine>().Text.ShouldBe("Outside tab");
+		}
+	}
+
+	[TestMethod]
+	public void ImplicitTabPreservesLeadingAndTrailingSpaces()
+	{
+		LineContext context = LineContextTests.Create("   e|--1--   ");
+		TablatureLine.TryParse(context).ShouldNotBeNull().Text.ShouldBe("   e|--1--   ");
+	}
+
+	[TestMethod]
 	public void TryParseEnvironmentTest()
 	{
 		Document doc = Document.Parse("{start_of_tab}\n|--1-2-3---|\n{end_of_tab}\nNot tab");

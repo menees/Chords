@@ -10,6 +10,8 @@ body { background: Canvas; color: CanvasText; }
 .cm-comment { color: light-dark(#53703a, #a1bd87); font-style: italic; }
 .cm-section { color: light-dark(#824600, #f5bc72); font-weight: bold; }
 
+.cm-link { color: LinkText; text-decoration: underline; cursor: pointer; }
+
 /* Search widgets use the native window font; only the source uses a monospace font. */
 #editor .cm-panels, #editor .cm-panels input, #editor .cm-panels button, #editor .cm-panels label {
 	font-family: var(--editor-ui-font-family, system-ui);

@@ -114,7 +114,7 @@ public sealed class ReorderStorageTests
 				await session.RenameAsync("Renamed", device, token);
 				Guid customTab = await session.SaveCustomTabAsync(null, "Practice", "Song", "artist", device, token);
 				await session.DeleteCustomTabAsync(customTab, device, token);
-				await session.SaveSongEditAsync(edit, "Metadata edit", [], [], edit.Text, device, token);
+				await VerifyEditorSetlistSaveAsync(session, edit, database.Setlists[1].Id, EntryCount, device, token);
 				await this.VerifyBulkTagsAsync(session, database, device, token);
 				await VerifyDisplayAsync(session, edit.SongId, device, token);
 				await session.SetSongsArchivedAsync([edit.SongId], true, device, token);
@@ -146,6 +146,14 @@ public sealed class ReorderStorageTests
 	#endregion
 
 	#region Private Methods
+
+	private static async Task VerifyEditorSetlistSaveAsync(
+		BookApplicationSession session, SongEditDocument edit, Guid setlistId, int priorCount, Guid device, CancellationToken token)
+	{
+		SongEditMetadata metadata = new("Metadata edit", [], []) { AddToSetlists = [setlistId] };
+		await session.SaveSongEditAsync(edit, metadata, edit.Text, device, token);
+		session.Database!.Setlists.Single(setlist => setlist.Id == setlistId).Entries.Count.ShouldBe(priorCount + 1);
+	}
 
 	private static async Task VerifyDisplayAsync(BookApplicationSession session, Guid songId, Guid device, CancellationToken token)
 	{

@@ -1,11 +1,24 @@
+#region Using Directives
+
 using System.Threading;
 using System.Threading.Tasks;
 using Menees.Chords.Db;
+
+#endregion
 
 namespace Menees.Chords.Book.Application;
 
 public sealed partial class BookApplicationSession
 {
+	#region Private Data
+
+	private const string LegacySearch = "search";
+	private const string BooleanSearch = "booleanSearch";
+
+	#endregion
+
+	#region Public Methods
+
 	public IReadOnlyList<BookSongGroup> GroupSongs(IReadOnlyList<Guid> songIds, string field)
 		=> (this.groupingIndex ??= new(this.Database ?? throw new InvalidOperationException("No book is open."))).Group(songIds, field);
 
@@ -24,7 +37,11 @@ public sealed partial class BookApplicationSession
 				tab.GroupBy,
 				IsSupported(tab),
 				tab.Sort.FirstOrDefault()?.Field ?? "title",
-				tab.Sort.FirstOrDefault()?.Descending ?? false))];
+				tab.Sort.FirstOrDefault()?.Descending ?? false)
+			{
+				UseLegacySearchSyntax = tab.Filter is { Operator: LegacySearch, Value: string filter }
+					&& BookSearchQuery.UsesBooleanSyntax(filter),
+			})];
 
 	public async Task<Guid> SaveCustomTabAsync(
 		Guid? id, string name, string search, string? groupBy, Guid deviceId, CancellationToken cancellationToken = default)
@@ -65,7 +82,18 @@ public sealed partial class BookApplicationSession
 				}
 
 				tab.Name = name.Trim();
-				tab.Filter = new() { Operator = "search", Value = search };
+				if (tab.Filter?.Value != search)
+				{
+					string searchOperator = LegacySearch;
+					if (BookSearchQuery.UsesBooleanSyntax(search))
+					{
+						_ = BookBooleanSearch.Parse(search);
+						searchOperator = BooleanSearch;
+					}
+
+					tab.Filter = new() { Operator = searchOperator, Value = search };
+				}
+
 				tab.GroupBy = groupBy;
 				tab.Sort = [new() { Field = sortBy, Descending = sortDescending }];
 				tab.Revision = NextRevision(tab.Revision, deviceId, now);
@@ -86,8 +114,14 @@ public sealed partial class BookApplicationSession
 			deviceId,
 			cancellationToken);
 
+	#endregion
+
+	#region Private Methods
+
 	private static bool IsSupported(CustomTab tab)
-		=> (tab.Filter is null || (tab.Filter.Operator == "search" && tab.Filter.Field is null && tab.Filter.Children.Count == 0))
+		=> (tab.Filter is null || (tab.Filter.Operator is LegacySearch or BooleanSearch && tab.Filter.Field is null && tab.Filter.Children.Count == 0))
 			&& (tab.GroupBy is null || BookGroupingIndex.Fields.ContainsKey(tab.GroupBy))
 			&& tab.Sort.Count <= 1 && tab.Sort.All(sort => BookGroupingIndex.SortFields.ContainsKey(sort.Field));
+
+	#endregion
 }

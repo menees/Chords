@@ -67,15 +67,34 @@ internal static class NativeOutputEditorSmoke
 		report.Text = Lines(20);
 		report.Focus();
 		TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		IProgress<BookSyncProgress>? progress = null;
 		Task running = (Task)Call("RunAsync", (Func<CancellationToken, Task>)(_ =>
 		{
-			var progress = (IProgress<BookSyncProgress>)Call("CreateTransferProgress")!;
-			progress.Report(new("Removing obsolete cloud sheets: 3 of 6 files removed.", 3, 6));
+			Call("SelectSyncSteps");
+			progress = (IProgress<BookSyncProgress>)Call("CreateTransferProgress")!;
 			return release.Task;
 		}))!;
+		async Task VerifyPhaseAsync(BookSyncPhase phase, string message, int step, int steps, int? done = null, int? total = null)
+		{
+			progress!.Report(new(message, done, total) { Phase = phase });
+			double expected = (step - 1 + (done is int count ? (double)count / total!.Value : 0)) / steps;
+			await WaitAsync(() => bar.IsVisible && Math.Abs(bar.Progress - expected) < 0.0001
+				&& status.Text == $"Step {step} of {steps} · {message}");
+			Check(!((ActivityIndicator)Field("working")!).IsRunning, "A sync phase switched to the spinner");
+		}
+
 		try
 		{
-			await WaitAsync(() => bar.IsVisible && bar.Progress == 0.5 && bar.Handler?.PlatformView is NativeProgressBar { IsLoaded: true });
+			await VerifyPhaseAsync(BookSyncPhase.Connecting, "Checking sign-in", 1, 9);
+			await VerifyPhaseAsync(BookSyncPhase.Comparing, "Comparing", 2, 9);
+			await VerifyPhaseAsync(BookSyncPhase.PreparingSheets, "Prepared 2 of 2", 3, 9, 2, 2);
+			await VerifyPhaseAsync(BookSyncPhase.UploadingSheets, "Uploaded 1 of 2", 4, 9, 1, 2);
+			await VerifyPhaseAsync(BookSyncPhase.SavingCloud, "Saving the cloud book…", 5, 9);
+			await VerifyPhaseAsync(BookSyncPhase.CleaningCloud, "Removing obsolete cloud sheets: 3 of 6 files removed.", 6, 9, 3, 6);
+			progress!.Report(new("Late upload") { Phase = BookSyncPhase.UploadingSheets });
+			await Task.Delay(60);
+			Check(Math.Abs(bar.Progress - (5.5 / 9)) < 0.0001 && status.Text.Contains("3 of 6"), "A stale phase moved the bar backward");
+			await WaitAsync(() => bar.Handler?.PlatformView is NativeProgressBar { IsLoaded: true });
 			NativeProgressBar native = (NativeProgressBar)bar.Handler!.PlatformView!;
 			await WaitAsync(() => FindElement(native, "DeterminateProgressBarIndicator") is { ActualHeight: >= 9 });
 			Check(FindElement(native, "ProgressBarTrack") is { ActualHeight: >= 9 }, "Native progress track is too thin");
@@ -84,6 +103,9 @@ internal static class NativeOutputEditorSmoke
 				&& Microsoft.Maui.Controls.Grid.GetRow(panel) < Microsoft.Maui.Controls.Grid.GetRow(report), "Progress must be above the report");
 			Check(status.Text.Contains("3 of 6"), "Progress count was not shown beside the bar");
 			await CaptureAsync(page, "cloud-cleanup-progress.png");
+			await VerifyPhaseAsync(BookSyncPhase.SavingDevice, "Saving this device’s book…", 7, 9);
+			await VerifyPhaseAsync(BookSyncPhase.SavingState, "Saving sync state…", 8, 9);
+			await VerifyPhaseAsync(BookSyncPhase.Finishing, "Refreshing this device’s book…", 9, 9);
 		}
 		finally
 		{
@@ -92,6 +114,39 @@ internal static class NativeOutputEditorSmoke
 		}
 
 		Check(!bar.IsVisible, "A completed operation left the bar visible");
+		Picker direction = (Picker)Field("direction")!;
+		direction.SelectedIndex = (int)SyncDirection.UpdateThisDevice;
+		IProgress<BookSyncProgress> oldProgress = progress!;
+		release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		running = (Task)Call("RunAsync", (Func<CancellationToken, Task>)(_ =>
+		{
+			Call("SelectSyncSteps");
+			progress = (IProgress<BookSyncProgress>)Call("CreateTransferProgress")!;
+			return release.Task;
+		}))!;
+		try
+		{
+			await VerifyPhaseAsync(BookSyncPhase.Connecting, "Checking sign-in", 1, 6);
+			await VerifyPhaseAsync(BookSyncPhase.Comparing, "Reading the cloud book…", 2, 6);
+			await VerifyPhaseAsync(BookSyncPhase.PreparingSheets, "Downloaded 1 of 2", 3, 6, 1, 2);
+			oldProgress.Report(new("Late progress from the previous run") { Phase = BookSyncPhase.Finishing });
+			progress!.Report(new("A writable-only step") { Phase = BookSyncPhase.SavingCloud });
+			progress.Report(new("Earlier sheet count", 0, 2) { Phase = BookSyncPhase.PreparingSheets });
+			await Task.Delay(60);
+			Check(Math.Abs(bar.Progress - (2.5 / 6)) < 0.0001 && status.Text.Contains("Downloaded 1 of 2"), "Unexpected progress replaced the active download step");
+			await VerifyPhaseAsync(BookSyncPhase.SavingDevice, "Saving the downloaded book…", 4, 6);
+			await VerifyPhaseAsync(BookSyncPhase.SavingState, "Saving sync state…", 5, 6);
+			await VerifyPhaseAsync(BookSyncPhase.Finishing, "Opening the downloaded book…", 6, 6);
+			await CaptureAsync(page, "cloud-download-progress.png");
+		}
+		finally
+		{
+			release.TrySetResult();
+			await running;
+		}
+
+		Check(!bar.IsVisible, "A completed download left the bar visible");
+		direction.SelectedIndex = (int)SyncDirection.TwoWay;
 		var apply = (FluentIconButton)Field("apply")!;
 		((IButtonController)apply).SendClicked();
 		await WaitAsync(() => Field("operation") is null);
@@ -101,7 +156,7 @@ internal static class NativeOutputEditorSmoke
 		await WaitAsync(() => Field("operation") is null);
 		Check(status.Text.StartsWith("Already up to date.", StringComparison.Ordinal) && !bar.IsVisible, "No-op sync UI: " + status.Text);
 		await CaptureAsync(page, "cloud-sync-idle.png");
-		Program.Trace("Shared sync page used the fake provider; native track and indicator are thick and the bar hides at completion.");
+		Program.Trace("Shared sync page passed nine writable and six download steps, stale update rejection, native track and completion checks with the fake provider.");
 	}
 
 	private static FrameworkElement? FindElement(DependencyObject root, string name)

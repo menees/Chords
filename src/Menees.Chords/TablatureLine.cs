@@ -23,7 +23,7 @@ public sealed class TablatureLine : TextEntry
 	/// <param name="noteLength">The length of the leading note.</param>
 	/// <param name="text">The text of the tablature line.</param>
 	private TablatureLine(int noteLength, string text)
-		: base(text)
+		: base(text, allowWhitespace: true)
 	{
 		this.NoteLength = noteLength;
 	}
@@ -51,24 +51,29 @@ public sealed class TablatureLine : TextEntry
 	{
 		Conditions.RequireNonNull(context);
 
-		TablatureLine? result = null;
+		TablatureLine? result = TryParseEnvironment(context);
 
 		Lexer lexer = context.CreateLexer();
-		if (lexer.Read(skipLeadingWhiteSpace: true) && lexer.Token.Type == TokenType.Text)
+		if (result is null && lexer.Read(skipLeadingWhiteSpace: true) && lexer.Token.Type == TokenType.Text)
 		{
 			int noteLength = ChordParser.GetNoteLength(lexer.Token.Text);
-			if (context.State.TryGetValue(ChordProDirectiveLine.TabStateKey, out object? gridState) && gridState is ChordProDirectiveLine)
+			if (noteLength > 0 && lexer.Token.Text.Length > noteLength && (lexer.Token.Text[noteLength] == '|' || lexer.Token.Text[noteLength] == ':'))
 			{
-				result = new(noteLength, lexer.ReadToEnd(true));
-			}
-			else if (noteLength > 0 && lexer.Token.Text.Length > noteLength && (lexer.Token.Text[noteLength] == '|' || lexer.Token.Text[noteLength] == ':'))
-			{
-				result = new(noteLength, lexer.ReadToEnd(true));
+				result = new(noteLength, context.LineText);
 			}
 		}
 
 		return result;
 	}
+
+	#endregion
+
+	#region Internal Methods
+
+	internal static TablatureLine? TryParseEnvironment(LineContext context)
+		=> context.State.TryGetValue(ChordProDirectiveLine.TabStateKey, out object? state)
+			&& state is ChordProDirectiveLine && !ChordProDirectiveLine.IsEndOfTab(context.LineText)
+				? new(ChordParser.GetNoteLength(context.LineText.TrimStart()), context.LineText) : null;
 
 	#endregion
 }

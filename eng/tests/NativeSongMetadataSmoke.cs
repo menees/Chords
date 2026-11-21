@@ -389,6 +389,299 @@ internal static class NativeSongMetadataSmoke
 		=> (Microsoft.Maui.Controls.Grid)((Microsoft.Maui.Controls.VerticalStackLayout)form.Content).Children[0];
 	private static void ShouldHaveRows(this Microsoft.Maui.Controls.Grid rows, int expected) => Check(rows.RowDefinitions.Count == expected,
 		$"Expected {expected} metadata rows, got {rows.RowDefinitions.Count}");
+	internal static async Task RunNewSongAsync(MainPage page, BookSession session)
+	{
+		Program.Trace("Verify New Song toolbar, filter clearing, Clean, directive export, opening and Recent");
+		var create = page.FindByName<FluentIconButton>("NewSongButton");
+		var book = page.FindByName<FluentIconButton>("NewBookButton");
+		Check(create.Parent == book.Parent && Microsoft.Maui.Controls.Grid.GetColumn(create) + 1 == Microsoft.Maui.Controls.Grid.GetColumn(book),
+			"New Song is not immediately before New Book");
+		var tabs = page.FindByName<BookTabs>("ManagementTabs");
+		tabs.SelectedIndex = 0;
+		var search = page.FindByName<Microsoft.Maui.Controls.SearchBar>("SongSearch");
+		search.Text = "No such chart";
+		var box = (AutoSuggestBox)search.Handler!.PlatformView!;
+		var input = Descendants(box).OfType<NativeEntry>().Single();
+		var clear = Descendants(input).OfType<NativeButton>().Single(button => button.Name == "DeleteButton");
+		var updateClear = typeof(MainPage).Assembly.GetType("Menees.Chords.Book.Maui.Platforms.Windows.WindowsSearchClear")!
+			.GetMethod("UpdateButton", BindingFlags.Static | BindingFlags.NonPublic)!;
+		Check(input.FocusState == FocusState.Unfocused, "The search was focused before testing hover");
+		updateClear.Invoke(null, [box, true]);
+		await WaitAsync(() => clear.Visibility == Microsoft.UI.Xaml.Visibility.Visible);
+		updateClear.Invoke(null, [box, false]);
+		await WaitAsync(() => clear.Visibility == Microsoft.UI.Xaml.Visibility.Collapsed);
+		updateClear.Invoke(null, [box, true]);
+		await WaitAsync(() => clear.Visibility == Microsoft.UI.Xaml.Visibility.Visible);
+		var peer = new ButtonAutomationPeer(clear);
+		((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke();
+		await WaitAsync(() => string.IsNullOrEmpty(search.Text));
+
+		await VerifyEditorDefaultsAsync(page, session);
+		Guid targetList = await session.CreateSetlistAsync("Editor target");
+		foreach (bool export in new[] { false, true })
+		{
+			string title = export ? "New with export" : "New from directives";
+			string source = $"{{t: {title}}}\n{{artist: Fixture Artist}}\n{{key: Bb}}\n{{meta: bpm 64}}\n{{capo: 2}}\n{{tag: Practice}}\n{{duration: 268}}\n[Bb]Words  ";
+			search.Text = "No such chart";
+			((IButtonController)create).SendClicked();
+			await WaitAsync(() => page.Navigation.NavigationStack.LastOrDefault() is SongEditorPage candidate && EditorField(candidate, "ready") is true);
+			var editor = (SongEditorPage)page.Navigation.NavigationStack.Last();
+			var text = (ISongTextEditor)EditorField(editor, "editor")!;
+			var form = editor.FindByName<SongMetadataEditor>("metadataEditor");
+			await text.ReplaceTextAsync(source);
+			var importButton = editor.FindByName<FluentIconButton>("importMetadataButton");
+			var exportButton = editor.FindByName<FluentIconButton>("exportMetadataButton");
+			Check(importButton.Icon == "ArrowUpload" && exportButton.Icon == "ArrowDownload"
+				&& importButton.Description == "Read Song Details from Text"
+				&& exportButton.Description == "Write Song Details to Text…", "Metadata directions do not have paired icons and captions");
+			var toolbar = (FlexLayout)exportButton.Parent;
+			await WaitAsync(() => importButton.Width > 0 && exportButton.Width > 0
+				&& editor.FindByName<FluentIconButton>("cleanButton").Width > 0
+				&& editor.FindByName<FluentIconSplitButton>("convertButton").Width > 0);
+			Check(toolbar.Children.IndexOf(importButton) + 1 == toolbar.Children.IndexOf(exportButton), "Import and Export are not adjacent");
+			Check(exportButton.Margin.Left == 0 && importButton.Margin.Right == 0
+				&& Math.Abs(exportButton.X - importButton.X - importButton.Width) < 1, "Import and Export have a gap");
+			var clean = editor.FindByName<FluentIconButton>("cleanButton");
+			var convert = editor.FindByName<FluentIconSplitButton>("convertButton");
+			Check(clean.Icon == "Broom" && clean.Description == "Clean"
+				&& Math.Abs(clean.X - convert.X - convert.Width - 8) < 1, $"Clean icon/gap incorrect: icon={clean.Icon}, description={clean.Description}, gap={clean.X - convert.X - convert.Width}, convert={convert.X}/{convert.Width}, clean={clean.X}/{clean.Width}");
+			var preview = editor.FindByName<FluentIconToggle>("showPreview");
+			var copy = editor.FindByName<FluentIconButton>("copyLyricsButton");
+			Check(preview.Icon == "ReadingList" && toolbar.Children.IndexOf(exportButton) + 1 == toolbar.Children.IndexOf(preview)
+				&& toolbar.Children.IndexOf(editor.FindByName<Microsoft.Maui.Controls.Button>("cleanButton")) + 1 == toolbar.Children.IndexOf(importButton),
+				"Preview does not follow Clean, Import and Export with ReadingList");
+			Check(toolbar.Children.IndexOf(preview) + 1 == toolbar.Children.IndexOf(copy) && ReferenceEquals(toolbar.Children.Last(), copy),
+				"Copy Lyrics is not last after Preview");
+			string beforeSelection = Menees.Chords.Db.DatabaseJson.Serialize(session.Database!);
+			await ChooseSetlistAsync(editor, session, targetList);
+			Check(Menees.Chords.Db.DatabaseJson.Serialize(session.Database!) == beforeSelection, "Setlist changed before Save");
+			if (export)
+			{
+				var previousClipboard = global::Windows.ApplicationModel.DataTransfer.Clipboard.GetContent();
+				string textFormat = global::Windows.ApplicationModel.DataTransfer.StandardDataFormats.Text;
+				if (previousClipboard.AvailableFormats.All(format => format == textFormat))
+				{
+					string? previousText = previousClipboard.Contains(textFormat) ? await previousClipboard.GetTextAsync() : null;
+					try
+					{
+						Entry(form, "title").Text = "Draft title";
+						Entry(form, "artist").Text = "Draft Artist; Guest";
+						string draft = source + "\n\n\n[G]More words";
+						await text.ReplaceTextAsync(draft);
+						((IButtonController)copy).SendClicked();
+						await WaitAsync(() => EditorField(editor, "saving") is false);
+						string expected = string.Join(Environment.NewLine, "Draft title", "Draft Artist, Guest", "", "Words", "", "More words");
+						Check(await Clipboard.Default.GetTextAsync() == expected && await text.GetTextAsync() == draft,
+							"Copy Lyrics did not use the draft details and single stanza breaks or changed the buffer");
+						await text.UndoAsync();
+						Program.Trace("Copy Lyrics used the draft title and artists and collapsed stanza spacing");
+					}
+					finally
+					{
+						if (previousText is null) global::Windows.ApplicationModel.DataTransfer.Clipboard.Clear();
+						else await Clipboard.Default.SetTextAsync(previousText);
+					}
+				}
+				string withLinks = source + "\n# https\\://example.test/one\n# http://example.test/two?q=hello";
+				await text.ReplaceTextAsync(withLinks);
+				var webView = (Microsoft.UI.Xaml.Controls.WebView2)editor.FindByName<Microsoft.Maui.Controls.WebView>("text").Handler!.PlatformView!;
+				string links = await webView.CoreWebView2.ExecuteScriptAsync("""
+					[...document.querySelectorAll('a.cm-link')].map(link => [link.href, getComputedStyle(link).textDecorationLine])
+					""");
+				Check(links == """[["https://example.test/one","underline"],["http://example.test/two?q=hello","underline"]]""",
+					"Plain and escaped URLs did not render as underlined links: " + links);
+				string opened = await webView.CoreWebView2.ExecuteScriptAsync("""
+					(() => {
+						const bridge = window.chrome.webview;
+						const post = bridge.postMessage;
+						const messages = [];
+						bridge.postMessage = message => messages.push(message);
+						try {
+							const link = document.querySelector('a.cm-link');
+							const single = link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+							const double = link.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+							return [single, double, ...messages];
+						} finally {
+							bridge.postMessage = post;
+						}
+					})()
+					""");
+				Check(opened == """[false,false,"open-link:https://example.test/one"]""" && await text.GetTextAsync() == withLinks,
+					"Link click/double-click changed the source, navigated, or sent the wrong message: " + opened);
+				await text.UndoAsync();
+				Program.Trace("Plain and escaped editor links underlined and sent the external-open request on double-click");
+				Entry(form, "key").Text = "F";
+				((IButtonController)editor.FindByName<Microsoft.Maui.Controls.Button>("importMetadataButton")).SendClicked();
+				await WaitAsync(() => EditorField(editor, "saving") is false);
+				foreach ((string field, string value) in new[] { ("title", title), ("artist", "Fixture Artist"), ("key", "Bb"),
+					("tempo", "64"), ("capo", "2"), ("tag", "Practice"), ("duration", "4:28") })
+				{
+					Check(Entry(form, field).Text == value, $"Export did not fill {field}: '{Entry(form, field).Text}'");
+				}
+
+				Check(string.IsNullOrEmpty(editor.FindByName<Microsoft.Maui.Controls.Label>("status").Text), "Successful export reported an error");
+				Check(await text.GetTextAsync() == source, "Export rewrote source");
+				string cleaned = new Menees.Chords.Parsers.Cleaner(source).CleanText.ReplaceLineEndings("\n");
+				((IButtonController)editor.FindByName<Microsoft.Maui.Controls.Button>("cleanButton")).SendClicked();
+				await WaitAsync(() => EditorField(editor, "saving") is false);
+				Check(cleaned != source && await text.GetTextAsync() == cleaned, "Clean did not use the WASM cleanup rules");
+				await text.UndoAsync();
+				Check(await text.GetTextAsync() == source, "Clean was not undoable");
+			}
+
+			((IButtonController)editor.FindByName<FluentIconButton>("saveButton")).SendClicked();
+			await WaitAsync(() => (bool)Field(page, "viewerReady")! && page.FindByName<Microsoft.Maui.Controls.Label>("PerformanceTitle").Text == title);
+			Guid song = editor.SavedSongId!.Value;
+			Check(session.SearchRecentSongs(null, false).First().Id == song, "The newly saved song did not lead Recent");
+			Check((await session.GetSongEditAsync(song)).Text == source, "Save changed the authored source");
+			Check(session.Database!.Setlists.Single(list => list.Id == targetList).Entries.Count(entry => entry.SongId == song) == 1,
+				"New song was not added to the selected setlist exactly once");
+			Call(page, "TryNavigateBack");
+			tabs.SelectedIndex = 2;
+			search.Text = string.Empty;
+			Check(((IReadOnlyList<SongRow>)Field(page, "visibleSongs")!).FirstOrDefault()?.Id == song, "The Recent tab did not show the newly saved song");
+		}
+		Guid editId = session.SearchRecentSongs(null, false).First().Id;
+		SongEditDocument editOriginal = await session.GetSongEditAsync(editId);
+		SongEditorPage editing = new(editOriginal, session);
+		await page.Navigation.PushAsync(editing, false);
+		await WaitAsync(() => EditorField(editing, "ready") is true);
+		string before = Menees.Chords.Db.DatabaseJson.Serialize(session.Database!);
+		await ChooseSetlistAsync(editing, session, targetList, "Cancel");
+		Check(!editing.FindByName<Microsoft.Maui.Controls.Label>("pendingSetlists").IsVisible, "Cancel queued a duplicate");
+		await ChooseSetlistAsync(editing, session, targetList, "Add Anyway");
+		((IButtonController)editing.FindByName<FluentIconButton>("addToSetlistButton")).SendClicked();
+		await ChooseEditorActionAsync(editing, "Cancel");
+		await WaitAsync(() => EditorField(editing, "saving") is false);
+		Check(Menees.Chords.Db.DatabaseJson.Serialize(session.Database!) == before, "Pending setlist selections changed the book");
+		await CaptureAsync(editing, "editor-setlist-pending.png");
+		typeof(SongEditorPage).GetMethod("HandleCancel", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(editing, [null, EventArgs.Empty]);
+		await ChooseEditorActionAsync(editing, "Discard Changes");
+		Check(!await editing.Completion && Menees.Chords.Db.DatabaseJson.Serialize(session.Database!) == before, "Discard saved a pending setlist selection");
+
+		editing = new(editOriginal, session);
+		await page.Navigation.PushAsync(editing, false);
+		await WaitAsync(() => EditorField(editing, "ready") is true);
+		await ChooseSetlistAsync(editing, session, targetList, "Add Anyway");
+		((IButtonController)editing.FindByName<FluentIconButton>("saveButton")).SendClicked();
+		Check(await editing.Completion, "Existing song Save failed");
+		Check(session.Database!.Setlists.Single(list => list.Id == targetList).Entries.Count(entry => entry.SongId == editId) == 2,
+			"Editing did not append another occurrence");
+		Program.Trace("New/Edit Song paired metadata icons and staged Add to Setlist Save/Cancel/Discard passed; Clean Undo and Recent passed");
+	}
+
+	private static async Task VerifyEditorDefaultsAsync(MainPage owner, BookSession session)
+	{
+		foreach (bool longNames in new[] { false, true })
+		{
+			EditorSettingsPage settings = new(session);
+			await owner.Navigation.PushAsync(settings, false);
+			var choice = Elements(settings).OfType<Microsoft.Maui.Controls.CheckBox>().Single();
+			choice.IsChecked = longNames;
+			((IButtonController)Elements(settings).OfType<FluentIconButton>().Single(button => button.Description == "Save")).SendClicked();
+			Check(await settings.Completion && session.Database!.BookSettings.UseLongChordProDirectiveNames == longNames,
+				"Editor defaults were not saved");
+			EditorSettingsPage reopened = new(session);
+			Check(Elements(reopened).OfType<Microsoft.Maui.Controls.CheckBox>().Single().IsChecked == longNames,
+				"Reopened editor defaults lost the selection");
+			SongEditorPage editor = new(session);
+			await owner.Navigation.PushAsync(editor, false);
+			await WaitAsync(() => EditorField(editor, "ready") is true);
+			var text = (ISongTextEditor)EditorField(editor, "editor")!;
+			const string Source = "{title: Conversion}\n{soc}\n[C]Words\n{eoc}\n";
+			await text.ReplaceTextAsync(Source);
+			typeof(SongEditorPage).GetMethod("HandleConvertChordPro", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(editor, [null, EventArgs.Empty]);
+			await WaitAsync(() => EditorField(editor, "saving") is false);
+			Check((await text.GetTextAsync()).Contains(longNames ? "{start_of_chorus}" : "{soc}"),
+				"Convert To ChordPro ignored the saved editor default");
+			if (longNames)
+			{
+				await text.UndoAsync();
+				Check(await text.GetTextAsync() == Source, "Long-name conversion was not undoable");
+			}
+
+			editor.FindByName<SongMetadataEditor>("metadataEditor").TitleEntry.Text = "Conversion";
+			string beforeNoOp = await text.GetTextAsync();
+			((IButtonController)editor.FindByName<FluentIconButton>("exportMetadataButton")).SendClicked();
+			await ChooseEditorActionAsync(editor, "OK");
+			await WaitAsync(() => EditorField(editor, "saving") is false);
+			Check(owner.Navigation.NavigationStack.Last() == editor && await text.GetTextAsync() == beforeNoOp,
+				"No-change Write opened a review or modified the text");
+			await owner.Navigation.PopAsync(false);
+		}
+
+		SongEditorPage dirty = new(session);
+		await owner.Navigation.PushAsync(dirty, false);
+		await WaitAsync(() => EditorField(dirty, "ready") is true);
+		var sourceEditor = (ISongTextEditor)EditorField(dirty, "editor")!;
+		await sourceEditor.ReplaceTextAsync("[C]Unsaved text");
+		await sourceEditor.UndoAsync();
+		await sourceEditor.RedoAsync();
+		var editorBrowser = (Microsoft.UI.Xaml.Controls.WebView2)dirty.FindByName<Microsoft.Maui.Controls.WebView>("text").Handler!.PlatformView!;
+		Check(!editorBrowser.CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled, "CodeMirror can still navigate browser history");
+		await editorBrowser.CoreWebView2.ExecuteScriptAsync("document.querySelector('.cm-content').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',altKey:true,bubbles:true,cancelable:true}))");
+		await Task.Delay(100);
+		await NativeKeyboardSmoke.AltLeftAsync(dirty);
+		Check(owner.Navigation.NavigationStack.Last() == dirty, "Alt+Left stole the editor's shortcut");
+		var title = (NativeEntry)dirty.FindByName<SongMetadataEditor>("metadataEditor").TitleEntry.Handler!.PlatformView!;
+		title.Focus(FocusState.Programmatic);
+		Microsoft.UI.Xaml.Input.KeyEventHandler handled = (_, args) => { if (args.Key == global::Windows.System.VirtualKey.Left) args.Handled = true; };
+		title.KeyDown += handled;
+		await NativeKeyboardSmoke.AltLeftAsync(dirty);
+		Check(owner.Navigation.NavigationStack.Last() == dirty, "Alt+Left ignored a control's handled event");
+		title.KeyDown -= handled;
+		await NativeKeyboardSmoke.AltLeftAsync(dirty);
+		await ChooseEditorActionAsync(dirty, "Keep Editing");
+		Check(owner.Navigation.NavigationStack.Last() == dirty && !dirty.Completion.IsCompleted, "Alt+Left bypassed the unsaved-change guard");
+		title.Focus(FocusState.Programmatic);
+		await NativeKeyboardSmoke.AltLeftAsync(dirty);
+		await ChooseEditorActionAsync(dirty, "Discard Changes");
+		Check(!await dirty.Completion && owner.Navigation.NavigationStack.Last() == owner, "Confirmed Alt+Left Back did not leave the editor");
+		Program.Trace("Alt+Left respects CodeMirror, handled control keys and unsaved-change Keep Editing/Discard");
+		Program.Trace("Editor defaults saved and reopened; long/short conversion and Undo passed");
+	}
+
+	private static async Task ChooseSetlistAsync(SongEditorPage editor, BookSession session, Guid id, string? duplicateChoice = null)
+	{
+		var lists = session.GetSetlists();
+		int index = lists.Select(list => list.Id).ToList().IndexOf(id);
+		((IButtonController)editor.FindByName<FluentIconButton>("addToSetlistButton")).SendClicked();
+		await ChooseEditorActionAsync(editor, $"{index + 1}. {lists[index].Name}", waitForClose: duplicateChoice is null);
+		if (duplicateChoice is not null)
+		{
+			await ChooseEditorActionAsync(editor, duplicateChoice);
+		}
+
+		await WaitAsync(() => EditorField(editor, "saving") is false);
+		Check(editor.FindByName<Microsoft.Maui.Controls.Label>("pendingSetlists").IsVisible == (duplicateChoice != "Cancel"),
+			"The draft did not match the confirmed setlist selection");
+	}
+
+	private static async Task ChooseEditorActionAsync(SongEditorPage page, string caption, bool waitForClose = true)
+	{
+		var root = (FrameworkElement)page.Handler!.PlatformView!;
+		FrameworkElement? choice = null;
+		await WaitAsync(() =>
+		{
+			var elements = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).SelectMany(popup => Descendants(popup.Child)).ToArray();
+			choice = elements.OfType<NativeButton>().FirstOrDefault(button => Equals(button.Content, caption));
+			choice ??= elements.OfType<ListViewItem>().FirstOrDefault(item => Equals(item.Content, caption)
+				|| Descendants(item).OfType<TextBlock>().Any(text => text.Text == caption));
+			return choice is { ActualWidth: > 0 };
+		});
+		var peer = FrameworkElementAutomationPeer.CreatePeerForElement(choice!);
+		if (peer.GetPattern(PatternInterface.Invoke) is IInvokeProvider invoke) invoke.Invoke();
+		else if (peer.GetPattern(PatternInterface.SelectionItem) is ISelectionItemProvider selection) selection.Select();
+		else throw new Exception("Editor action has no invocation pattern");
+		if (waitForClose)
+		{
+			await WaitAsync(() => VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).Count == 0);
+		}
+	}
+
+	private static object? EditorField(SongEditorPage editor, string name)
+		=> typeof(SongEditorPage).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(editor);
+
 	private static Microsoft.Maui.Controls.Entry Entry(SongMetadataEditor form, string name)
 		=> Elements(form).OfType<Microsoft.Maui.Controls.Entry>().Single(entry => entry.AutomationId == "Metadata." + name);
 	private static void ClickEdit(SongMetadataEditor form, string name)

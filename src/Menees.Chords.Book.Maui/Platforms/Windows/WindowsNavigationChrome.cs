@@ -10,6 +10,7 @@ internal static class WindowsNavigationChrome
 {
 	public static void Attach(NavigationPage navigation)
 	{
+		_ = new WindowsBackNavigation(navigation);
 		navigation.Loaded += (_, _) => Apply(navigation);
 		navigation.Pushed += (_, _) => Apply(navigation);
 		navigation.Popped += (_, _) => Apply(navigation);

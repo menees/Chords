@@ -69,13 +69,32 @@ public sealed class BookSearchIndex
 
 	/// <summary>Finds songs matching all free-text terms, quoted phrases, and supported field predicates.</summary>
 	public IReadOnlyList<BookSearchHit> Search(string query, int maximumResults = int.MaxValue)
+		=> this.Search(BookSearchQuery.Parse(query ?? string.Empty), maximumResults);
+
+	#endregion
+
+	#region Internal Methods
+
+	internal static string Normalize(string value)
+	{
+		StringBuilder result = new(value.Length);
+		foreach (char character in value.Normalize(NormalizationForm.FormD))
+		{
+			if (CharUnicodeInfo.GetUnicodeCategory(character) != UnicodeCategory.NonSpacingMark)
+			{
+				result.Append(char.ToLowerInvariant(character));
+			}
+		}
+
+		return result.ToString().Normalize(NormalizationForm.FormC);
+	}
+
+	internal IReadOnlyList<BookSearchHit> Search(BookSearchQuery.Expression? expression, int maximumResults = int.MaxValue)
 	{
 		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumResults);
-		string normalized = Normalize(query ?? string.Empty);
-		IReadOnlyList<BookSearchQuery.Term> terms = BookSearchQuery.Parse(normalized);
-		IEnumerable<SearchEntry> matches = terms.Count == 0
+		IEnumerable<SearchEntry> matches = expression is null
 			? this.entries
-			: this.entries.Where(entry => terms.All(term => !term.Pattern.IsEmpty && Matches(entry, term.Field, term.Pattern) != term.Excluded));
+			: this.entries.Where(entry => Matches(entry, expression));
 		return
 		[
 			.. matches.Take(maximumResults).Select(entry => new BookSearchHit(entry.SongId, entry.Title, entry.Artists)),
@@ -85,6 +104,29 @@ public sealed class BookSearchIndex
 	#endregion
 
 	#region Private Methods
+
+	private static bool Matches(SearchEntry entry, BookSearchQuery.Expression expression) => expression switch
+	{
+		BookSearchQuery.Term term => !term.Pattern.IsEmpty && Matches(entry, term.Field, term.Pattern) != term.Excluded,
+		BookSearchQuery.Negation negation => !Matches(entry, negation.Operand),
+		BookSearchQuery.Group group => MatchesGroup(entry, group),
+		_ => throw new ArgumentOutOfRangeException(nameof(expression)),
+	};
+
+	private static bool MatchesGroup(SearchEntry entry, BookSearchQuery.Group group)
+	{
+		bool result = !group.Any;
+		foreach (BookSearchQuery.Expression child in group.Children)
+		{
+			if (Matches(entry, child) == group.Any)
+			{
+				result = group.Any;
+				break;
+			}
+		}
+
+		return result;
+	}
 
 	private static bool Matches(SearchEntry entry, string? field, BookSearchPattern pattern)
 	{
@@ -125,7 +167,7 @@ public sealed class BookSearchIndex
 		foreach (SongFile file in files)
 		{
 			activeCount += file.IsArchived || file.RecoveryVersion is not null ? 0 : 1;
-			archived |= file.IsArchived;
+			archived |= file.IsArchived && file.RecoveryVersion is null;
 			recovery |= file.RecoveryVersion is not null;
 		}
 
@@ -158,20 +200,6 @@ public sealed class BookSearchIndex
 			.. SongMetadata.Enumerate(song).SelectMany(pair => pair.Value),
 		];
 		return Normalize(string.Join(' ', values));
-	}
-
-	private static string Normalize(string value)
-	{
-		StringBuilder result = new(value.Length);
-		foreach (char character in value.Normalize(NormalizationForm.FormD))
-		{
-			if (CharUnicodeInfo.GetUnicodeCategory(character) != UnicodeCategory.NonSpacingMark)
-			{
-				result.Append(char.ToLowerInvariant(character));
-			}
-		}
-
-		return result.ToString().Normalize(NormalizationForm.FormC);
 	}
 
 	#endregion

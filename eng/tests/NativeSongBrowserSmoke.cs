@@ -1,17 +1,24 @@
+using System.Collections.Specialized;
 using System.Reflection;
+using System.Runtime.InteropServices.WindowsRuntime;
 using Menees.Chords.Book.Application;
 using Menees.Chords.Book.Maui;
+using Menees.Chords.Book.Maui.Platforms.Windows;
 using Menees.Chords.Db;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using static SetlistSmoke.SmokeMauiApp;
 using MauiCollection = Microsoft.Maui.Controls.CollectionView;
 using MauiGrid = Microsoft.Maui.Controls.Grid;
+using MauiWebView = Microsoft.Maui.Controls.WebView;
+using NativeWebView = Microsoft.UI.Xaml.Controls.WebView2;
 
 namespace SetlistSmoke;
 
 internal static class NativeSongBrowserSmoke
 {
+	private const string ChartUrl = "https://example.invalid/song-reference";
+
 	internal static async Task RunAsync(Microsoft.Maui.Controls.Window window)
 	{
 		Program.Trace("Verify browser viewport across source edits and performance Back");
@@ -23,17 +30,18 @@ internal static class NativeSongBrowserSmoke
 		BookApplicationSession application = new();
 		await application.ActivateAsync(store, book);
 		Guid maybe = await application.CreateSongAsync("Maybe", ["Synthetic Artist"], ["Acoustic"],
-			"{key: F#m}\n{meta: bpm 64}\n{capo: 2}\n[F#m]Maybe original", device);
+			$"{{key: F#m}}\n{{meta: bpm 64}}\n{{capo: 2}}\n[F#m]Maybe original\n{ChartUrl}", device);
 		string before = await store.ReadDatabaseJsonAsync(book);
 		ChordDatabase database = DatabaseJson.Deserialize(before);
 		for (int index = 0; index < 720; index++)
 		{
-			string title = $"{(char)('A' + (index % 26))} Scroll fixture {index:D4}";
+			char initial = index == 26 ? '1' : (char)('A' + (index % 26));
+			string title = $"{initial} Scroll fixture {index:D4}";
 			if (index == 719) title += " With a much longer title in an off-screen group";
 			database.Songs.Add(new()
 			{
 				Id = Guid.CreateVersion7(), Title = title,
-				Artists = ["Synthetic Artist"], Revision = RevisionStamp.Initial(device),
+				Artists = [index == 25 ? "Zulu Artist" : "Synthetic Artist"], Revision = RevisionStamp.Initial(device),
 			});
 			if (index == 0)
 			{
@@ -49,11 +57,17 @@ internal static class NativeSongBrowserSmoke
 			await session.OpenAsync(store.GetDirectory(book));
 			MainPage page = new(session, new NoPicker(), metronome);
 			NavigationPage.SetHasNavigationBar(page, false);
-			window.Page = new NavigationPage(page);
+			NavigationPage navigation = new(page);
+			NativeKeyboardSmoke.Attach(navigation);
+			window.Page = navigation;
 			window.Width = 1100;
 			window.Height = 800;
 			await WaitAsync(() => page.FindByName<Microsoft.Maui.Controls.Label>("Status").Text.StartsWith("Ready."));
+			await WaitAsync(() => page.FindByName<MauiWebView>("SongViewer").Handler?.PlatformView is NativeWebView { CoreWebView2: not null });
+			Check(!page.FindByName<MauiGrid>("PerformanceSurface").IsVisible, "Browser warm-up displayed a chart");
+			Program.Trace("WebView2 initialized while the song list was still visible");
 			await VerifyColumnsAsync(page);
+			await VerifyJumpsAsync(page, session, maybe);
 			foreach (bool grouped in new[] { true, false })
 			{
 				session.SaveViewSort("Songs", grouped ? new() : new("title", true));
@@ -69,8 +83,14 @@ internal static class NativeSongBrowserSmoke
 				var anchor = VisibleAnchor(list);
 
 				await OpenAsync(page, list, row);
-				if (grouped) await VerifyPerformanceMetronomeAsync(page, metronome);
-				Call(page, "TryNavigateBack");
+				Check(page.FindByName<HorizontalStackLayout>("QuickDisplayControls").IsVisible, "Text chart lost its display controls");
+				if (grouped)
+				{
+					await VerifyPerformanceToolbarAsync(window, page);
+					await VerifyExternalChartLinkAsync(page);
+					await VerifyPerformanceMetronomeAsync(page, metronome);
+				}
+				await VerifyWebViewBackAsync(page);
 				await ReturnedAsync(page, list, anchor);
 				await OpenAsync(page, list, row);
 				Task editing = (Task)Call(page, "ManageSongAsync", maybe, "Edit Song")!;
@@ -101,6 +121,35 @@ internal static class NativeSongBrowserSmoke
 				Check(Scroll(list).VerticalOffset < 1, "An old restoration overrode a newer search");
 				page.FindByName<Microsoft.Maui.Controls.SearchBar>("SongSearch").Text = string.Empty;
 			}
+			string pdfPath = Path.Combine(AppContext.BaseDirectory, "PDF Back fixture.pdf");
+			await File.WriteAllBytesAsync(pdfPath, SyntheticPdf.Create(2));
+			await session.ImportAsync([pdfPath]);
+			Call(page, "RefreshCatalogAfterEdit", "Synthetic PDF imported");
+			var pdf = Rows(page).Single(song => song.Title == "PDF Back fixture");
+			await OpenAsync(page, page.FindByName<MauiCollection>("SongList"), pdf);
+			var browser = (Microsoft.UI.Xaml.Controls.WebView2)page.FindByName<Microsoft.Maui.Controls.WebView>("SongViewer").Handler!.PlatformView!;
+			var display = page.FindByName<HorizontalStackLayout>("QuickDisplayControls");
+			Check(!display.IsVisible && ((FrameworkElement)display.Handler!.PlatformView!).Visibility == Microsoft.UI.Xaml.Visibility.Collapsed,
+				"PDF display controls remain visible or occupy toolbar space");
+			await browser.CoreWebView2.ExecuteScriptAsync("window.pdfToolbarResized=false;window.addEventListener('menees-chords-layout',()=>{window.pdfToolbarResized=true},{once:true})");
+			window.Width = 900;
+			await WaitForScriptAsync(browser, "window.pdfToolbarResized === true", "true");
+			var previousButton = page.FindByName<FluentIconButton>("PreviousSongButton");
+			var lockButton = page.FindByName<FluentIconButton>("PerformanceLockButton");
+			Check(Math.Abs(previousButton.Y - lockButton.Y) < 1, "PDF-only controls made the toolbar wrap at 900 DIP");
+			await CaptureAsync(page, "pdf-toolbar-no-text-controls.png");
+			using (FileStream capture = File.Create(Path.Combine(AppContext.BaseDirectory, "pdf-toolbar-landscape.png")))
+				await browser.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, capture.AsRandomAccessStream());
+			await browser.CoreWebView2.ExecuteScriptAsync("document.querySelector('#viewport').dispatchEvent(new KeyboardEvent('keydown',{key:'PageDown',bubbles:true,cancelable:true}))");
+			await WaitForScriptAsync(browser, "document.querySelector('#page').value === '2'", "true");
+			await browser.CoreWebView2.ExecuteScriptAsync("document.querySelector('#viewport').dispatchEvent(new KeyboardEvent('keydown',{key:'PageUp',bubbles:true,cancelable:true}))");
+			await WaitForScriptAsync(browser, "document.querySelector('#page').value === '1'", "true");
+			await VerifyWebViewBackAsync(page);
+			window.Width = 1100;
+			await OpenAsync(page, page.FindByName<MauiCollection>("SongList"), Rows(page).Single(song => song.Id == maybe));
+			Check(display.IsVisible, "Returning to a text chart did not restore its display controls");
+			await VerifyWebViewBackAsync(page);
+			Program.Trace("PDF-only toolbar, resize, Page Up/Down, WebView Back and restored text controls passed");
 			session.FlushRecentHistory();
 		}
 		finally
@@ -115,6 +164,230 @@ internal static class NativeSongBrowserSmoke
 			}
 		}
 		Program.Trace("Browser viewport, real source Save/return, grouped/flat and stale-search cancellation passed");
+	}
+
+	internal static async Task VerifyColdViewerAsync(Microsoft.Maui.Controls.Window window)
+	{
+		MauiWebView web = new();
+		window.Page = new ContentPage { Content = web };
+		await WaitAsync(() => web.Handler?.PlatformView is NativeWebView { IsLoaded: true });
+		var browser = (NativeWebView)web.Handler!.PlatformView!;
+		Check(browser.CoreWebView2 is null, "The cold-chart regression needs a fresh WebView2 control");
+
+		using WindowsDocumentViewer viewer = new(web);
+		Task first = viewer.LoadAsync(new("<html><head></head><body>Superseded</body></html>"), 1, startAtEnd: false);
+		Check(!first.IsCompleted, "The first chart load returned before WebView2 initialization");
+		viewer.Clear();
+		Task second = viewer.LoadAsync(new("<html><head></head><body>Current chart</body></html>"), 3, startAtEnd: false);
+		await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(30));
+		await WaitForScriptAsync(browser, "document.body?.textContent === 'Current chart'", "true");
+		Check(web.Source is null, "Chart navigation went through MAUI's separate async HTML loader");
+
+		viewer.Clear();
+		await WaitForScriptAsync(browser, "location.href === 'about:blank'", "true");
+		Program.Trace("Cold WebView2 chart load waited for initialization, skipped superseded navigation, and cleared on Back");
+	}
+
+	private static async Task VerifyPerformanceToolbarAsync(Microsoft.Maui.Controls.Window window, MainPage page)
+	{
+		var notation = page.FindByName<Picker>("QuickNotation");
+		var transpose = page.FindByName<TransposePicker>("QuickTranspose");
+		var position = page.FindByName<Label>("PerformancePosition");
+		var native = (Microsoft.UI.Xaml.Controls.ContentControl)transpose.Handler!.PlatformView!;
+		var steps = ((StackPanel)native.Content).Children.OfType<Microsoft.UI.Xaml.Controls.Button>()
+			.Where(button => button.Content is "+" or "−").ToArray();
+		Check(steps.Length == 2, "The transpose selector did not have two native step buttons");
+		Check(notation.IsVisible && transpose.ShowStepButtons, "The wide song toolbar omitted display controls");
+
+		string original = position.Text;
+		position.Text = "9 / 70";
+		try
+		{
+			window.Width = 900;
+			await WaitAsync(() => !notation.IsVisible && transpose.ShowStepButtons);
+			await CaptureAsync(page, "performance-toolbar-no-notation.png");
+			CheckPositionFits();
+
+			window.Width = 650;
+			await WaitAsync(() => !notation.IsVisible && !transpose.ShowStepButtons
+				&& steps.All(button => button.Visibility == Microsoft.UI.Xaml.Visibility.Collapsed));
+			Check(Descendants(native).OfType<DropDownButton>().Single().Visibility == Microsoft.UI.Xaml.Visibility.Visible,
+				"The compact toolbar hid the transpose selector");
+			await CaptureAsync(page, "performance-toolbar-compact.png");
+			CheckPositionFits();
+		}
+		finally
+		{
+			position.Text = original;
+			window.Width = 1100;
+		}
+
+		await WaitAsync(() => notation.IsVisible && transpose.ShowStepButtons
+			&& steps.All(button => button.Visibility == Microsoft.UI.Xaml.Visibility.Visible));
+		CheckPositionFits();
+		Check(!page.FindByName<Label>("ViewerLoading").IsVisible, "The opening message covered the rendered chart");
+		Program.Trace("Performance toolbar hid notation first, then the step buttons, and restored both on widening");
+
+		void CheckPositionFits()
+		{
+			var label = (FrameworkElement)position.Handler!.PlatformView!;
+			label.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+			Check(label.ActualWidth >= label.DesiredSize.Width - 1, "The performance position text clipped");
+		}
+	}
+
+	private static async Task WaitForScriptAsync(Microsoft.UI.Xaml.Controls.WebView2 browser, string script, string expected)
+	{
+		for (int attempt = 0; attempt < 300; attempt++)
+		{
+			if (await browser.CoreWebView2.ExecuteScriptAsync(script) == expected) return;
+			await Task.Delay(20);
+		}
+		throw new Exception("WebView did not produce " + expected + " from " + script);
+	}
+
+	private static async Task VerifyExternalChartLinkAsync(MainPage page)
+	{
+		var browser = (Microsoft.UI.Xaml.Controls.WebView2)page.FindByName<Microsoft.Maui.Controls.WebView>("SongViewer").Handler!.PlatformView!;
+		await WaitForScriptAsync(browser, "document.querySelector('a.source-link') !== null", "true");
+		string before = browser.CoreWebView2.Source;
+		ILauncher original = Launcher.Default;
+		FieldInfo implementation = typeof(Launcher).GetFields(BindingFlags.Static | BindingFlags.NonPublic)
+			.Single(field => field.FieldType == typeof(ILauncher));
+		RecordingLauncher launcher = new();
+		implementation.SetValue(null, launcher);
+		try
+		{
+			await browser.CoreWebView2.ExecuteScriptAsync("document.querySelector('a.source-link').click()");
+			await WaitAsync(() => launcher.Opened?.AbsoluteUri == ChartUrl);
+			Check(browser.CoreWebView2.Source == before && (bool)Field(page, "viewerReady")!, "Chart navigation left the sheet or reset its ready state");
+			await WaitForScriptAsync(browser, "document.querySelector('a.source-link') !== null", "true");
+			Program.Trace("Bare URL chart link went to the external launcher and left the chart ready");
+		}
+		finally
+		{
+			implementation.SetValue(null, original);
+		}
+	}
+
+	private sealed class RecordingLauncher : ILauncher
+	{
+		public Uri? Opened { get; private set; }
+
+		public Task<bool> CanOpenAsync(Uri uri) => Task.FromResult(true);
+
+		public Task<bool> OpenAsync(Uri uri) => this.TryOpenAsync(uri);
+
+		public Task<bool> OpenAsync(OpenFileRequest request) => Task.FromResult(false);
+
+		public Task<bool> TryOpenAsync(Uri uri)
+		{
+			this.Opened = uri;
+			return Task.FromResult(true);
+		}
+	}
+
+	private static async Task VerifyWebViewBackAsync(MainPage page)
+	{
+		var browser = (Microsoft.UI.Xaml.Controls.WebView2)page.FindByName<Microsoft.Maui.Controls.WebView>("SongViewer").Handler!.PlatformView!;
+		Check(!browser.CoreWebView2.Settings.AreBrowserAcceleratorKeysEnabled, "Sheet WebView still handles browser shortcuts");
+		await WaitForScriptAsync(browser, "window.chordBookBackInstalled === true", "true");
+		await browser.CoreWebView2.ExecuteScriptAsync("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',altKey:true,bubbles:true,cancelable:true}))");
+		await WaitAsync(() => !page.FindByName<MauiGrid>("PerformanceSurface").IsVisible);
+	}
+
+	private static async Task VerifyJumpsAsync(MainPage page, BookSession session, Guid maybe)
+	{
+		var jumps = page.FindByName<Microsoft.Maui.Controls.ScrollView>("SongJumps");
+		var letters = page.FindByName<VerticalStackLayout>("JumpLetters");
+		var list = page.FindByName<MauiCollection>("SongList");
+		var tabs = page.FindByName<BookTabs>("ManagementTabs");
+		var search = page.FindByName<Microsoft.Maui.Controls.SearchBar>("SongSearch");
+		Microsoft.Maui.Controls.Button[] Buttons() => letters.Children.OfType<Microsoft.Maui.Controls.Button>().Where(button => button.IsVisible).ToArray();
+		void CheckLabels(params string[] expected) => Check(Buttons().Select(button => button.Text).SequenceEqual(expected),
+			$"Wrong jump labels on {tabs.Titles[tabs.SelectedIndex]}.");
+
+		CheckLabels(["#", .. Enumerable.Range('A', 26).Select(initial => ((char)initial).ToString())]);
+		await VerifyJumpBoundsAsync(page, list, Buttons()[0]);
+		await CaptureAsync(page, "song-jumps-wide.png");
+		object groupedSource = list.ItemsSource;
+		var changes = new List<NotifyCollectionChangedAction>();
+		var observedGroups = (INotifyCollectionChanged)groupedSource;
+		NotifyCollectionChangedEventHandler recordChange = (_, args) => changes.Add(args.Action);
+		observedGroups.CollectionChanged += recordChange;
+		var allButtons = Buttons().ToDictionary(button => button.Text);
+		var jumpZ = Buttons()[^1];
+		var target = Rows(page).First(song => song.Title.StartsWith("Z", StringComparison.Ordinal));
+		var sidebar = (FrameworkElement)jumps.Handler!.PlatformView!;
+		var scroll = sidebar as ScrollViewer ?? Descendants(sidebar).OfType<ScrollViewer>().First();
+		scroll.ChangeView(null, scroll.ScrollableHeight, null, disableAnimation: true);
+		await VerifyJumpBoundsAsync(page, list, jumpZ);
+		((IButtonController)jumpZ).SendClicked();
+		await WaitAsync(() => NativeRows(list).Any(row => row.Id == target.Id && row.Y + row.Height > 0 && row.Y < Scroll(list).ViewportHeight));
+
+		search.Text = "title:Maybe";
+		CheckLabels("M");
+		Check(ReferenceEquals(list.ItemsSource, groupedSource), "Filtering replaced the grouped MAUI source");
+		Check(ReferenceEquals(Buttons()[0], allButtons["M"]) && !allButtons["Z"].IsVisible, "Filtering rebuilt or left unused A–Z buttons visible");
+		var targetM = ((SongRow Song, SongGroup Group))Buttons()[0].CommandParameter;
+		Check(targetM.Song.Id == maybe && targetM.Group.Count == 1, "Reused jump points at the previous group");
+		page.Window.Width = 480;
+		await VerifyJumpBoundsAsync(page, list, Buttons()[0]);
+		await CaptureAsync(page, "song-jumps-compact.png");
+		page.Window.Width = 1100;
+		changes.Clear();
+		Call(page, "ApplyFilter", search.Text);
+		Check(changes.Count == 0, "An identical grouped result raised a collection change");
+		search.Text = "title:\"M Scroll fixture\"";
+		CheckLabels("M");
+		Check(changes.SequenceEqual([NotifyCollectionChangedAction.Reset])
+			&& ReferenceEquals(Buttons()[0], allButtons["M"]), "Changing a group did not produce one reset with a reused jump control");
+		var newTarget = ((SongRow Song, SongGroup Group))Buttons()[0].CommandParameter;
+		Check(newTarget.Song.Id != maybe && newTarget.Group.Count > 1, "Replacing a group kept a stale jump target");
+		changes.Clear();
+		search.Text = "No matching synthetic song";
+		Check(!jumps.IsVisible && Buttons().Length == 0, "An empty result displayed jumps.");
+		search.Text = string.Empty;
+		Check(ReferenceEquals(list.ItemsSource, groupedSource) && Buttons().All(button => ReferenceEquals(button, allButtons[button.Text])),
+			"Clearing the search replaced the grouped source or did not reuse the A–Z buttons");
+		Check(changes.SequenceEqual([NotifyCollectionChangedAction.Reset, NotifyCollectionChangedAction.Reset]),
+			"Each grouped refresh should publish one reset");
+		observedGroups.CollectionChanged -= recordChange;
+
+		tabs.SelectedIndex = 3;
+		CheckLabels("S", "Z");
+		await VerifyJumpBoundsAsync(page, list, Buttons()[0]);
+
+		session.RecordSongAccess(maybe);
+		tabs.SelectedIndex = 2;
+		Check(Rows(page).Any(song => song.Id == maybe), "Recent had no song to test.");
+		CheckLabels();
+		Check(!jumps.IsVisible, "Recent displayed jumps.");
+
+		Guid tab = await session.SaveCustomTabAsync(new(null, "Flat fixture", "title:Maybe", null));
+		Call(page, "RefreshCustomTabs", tab);
+		Check(!list.IsGrouped, "Title jumps added headings to a flat saved tab.");
+		CheckLabels("M");
+		await VerifyJumpBoundsAsync(page, list, Buttons()[0]);
+		tabs.SelectedIndex = 0;
+		search.Text = string.Empty;
+		Program.Trace("Song jumps stayed onscreen on Songs, Artists and a flat saved tab; Z reached its first song. Recent omitted jumps.");
+	}
+
+	internal static async Task VerifyJumpBoundsAsync(MainPage page, MauiCollection list, Microsoft.Maui.Controls.Button button)
+	{
+		var surface = (FrameworkElement)page.Handler!.PlatformView!;
+		var catalog = (FrameworkElement)list.Handler!.PlatformView!;
+		await WaitAsync(() =>
+		{
+			if (button.Handler?.PlatformView is not FrameworkElement native || native.ActualWidth < 30 || native.ActualHeight < 20)
+				return false;
+			var buttonPoint = native.TransformToVisual(surface).TransformPoint(new(0, 0));
+			var catalogPoint = catalog.TransformToVisual(surface).TransformPoint(new(0, 0));
+			return buttonPoint.X >= catalogPoint.X + catalog.ActualWidth - 1
+				&& buttonPoint.X + native.ActualWidth <= surface.ActualWidth + 1
+				&& buttonPoint.Y >= 0 && buttonPoint.Y + native.ActualHeight <= surface.ActualHeight + 1;
+		});
 	}
 
 	private static async Task VerifyPerformanceMetronomeAsync(MainPage page, SilentMetronome metronome)
@@ -229,6 +502,51 @@ internal static class NativeSongBrowserSmoke
 		var select = page.FindByName<FluentIconButton>("SelectAllSongsButton");
 		var unselect = page.FindByName<FluentIconButton>("UnselectAllSongsButton");
 		Call(page, "ApplyFilter", "title:Maybe");
+		await WaitAsync(() => Rows(page).Count == 1);
+		foreach (byte modifier in new byte[] { 0x11, 0x10 })
+		{
+			var platform = (FrameworkElement)list.Handler!.PlatformView!;
+			ListViewItem? target = null;
+			await WaitAsync(() => (target = Descendants(platform).OfType<ListViewItem>().FirstOrDefault(item =>
+				item.Content is Microsoft.Maui.Controls.Platform.ItemTemplateContext { Item: SongRow row } && row.Id == Rows(page).Single().Id))
+				is { ActualHeight: > 0 });
+			await NativeKeyboardSmoke.SelectWithModifierAsync(target!, modifier);
+			await CaptureAsync(page, $"modified-click-{modifier:X2}-{list.IsGrouped}.png");
+			await WaitAsync(() => (bool)Field(page, "selectingSongs")!);
+			Check(list.SelectedItems.Count == 1 && Rows(page).Single().IsSelected
+				&& !page.FindByName<MauiGrid>("PerformanceSurface").IsVisible, "Ctrl/Shift-click opened the chart or lost the clicked song");
+			await NativeKeyboardSmoke.AltLeftAsync(page);
+			await WaitAsync(() => !(bool)Field(page, "selectingSongs")!);
+			Check(list.SelectionMode == Microsoft.Maui.Controls.SelectionMode.Multiple, "Alt+Left did not click selection Back");
+		}
+
+		Call(page, "ApplyFilter", "title:A*");
+		await Task.Delay(100);
+		var nativeList = (Microsoft.UI.Xaml.Controls.ListViewBase)list.Handler!.PlatformView!;
+		Check(!nativeList.IsMultiSelectCheckBoxEnabled, "Normal browsing shows selection checkboxes");
+		var candidates = Descendants(nativeList).OfType<ListViewItem>()
+			.Where(item => item.Content is Microsoft.Maui.Controls.Platform.ItemTemplateContext { Item: SongRow }
+				&& item.ActualHeight > 0).OrderBy(item => item.TransformToVisual(nativeList).TransformPoint(new(0, 0)).Y).Take(3).ToArray();
+		Check(candidates.Length == 3, "Range fixture has fewer than three visible songs");
+		var adapter = Field(page, "songSelection")!;
+		var tap = adapter.GetType().GetMethod("ProcessTap", BindingFlags.Instance | BindingFlags.NonPublic)!;
+		Check(list.SelectedItems.Count == 0 && !(bool)Field(page, "selectingSongs")!, "Pointer fixture already has a selection");
+		tap.Invoke(adapter, [candidates[0], global::Windows.System.VirtualKeyModifiers.Shift]);
+		Check((bool)Field(page, "selectingSongs")! && list.SelectedItems.Count == 1, "Shift tap did not enter selection without a native SelectionChanged event");
+		tap.Invoke(adapter, [candidates[2], global::Windows.System.VirtualKeyModifiers.Shift]);
+		Check(list.SelectedItems.Count == 3 && candidates.All(item => ((SongRow)((Microsoft.Maui.Controls.Platform.ItemTemplateContext)item.Content).Item).IsSelected),
+			"Held Shift taps did not select the full three-song range");
+		tap.Invoke(adapter, [candidates[1], global::Windows.System.VirtualKeyModifiers.Shift]);
+		Check(list.SelectedItems.Count == 2, "Shift range did not retain the first tap as its anchor");
+		Call(page, "EndSongSelection");
+		await NativeKeyboardSmoke.ExtendRangeWithShiftAsync(candidates[0]);
+		Check((bool)Field(page, "selectingSongs")! && list.SelectedItems.Count == 3,
+			$"Holding Shift from selection entry through native range extension selected {list.SelectedItems.Count} songs instead of three");
+		Check(candidates.All(item => ((SongRow)((Microsoft.Maui.Controls.Platform.ItemTemplateContext)item.Content).Item).IsSelected),
+			"Native Shift range missed a song");
+		Call(page, "EndSongSelection");
+		Call(page, "ApplyFilter", "title:Maybe");
+		Program.Trace($"Ctrl/Shift-click, uninterrupted Shift range and Alt+Left selection exit passed (grouped={list.IsGrouped})");
 		Call(page, "BeginSongSelection", new object?[] { null });
 		Check(select.IsEnabled && !unselect.IsEnabled, "Initial selection action states incorrect");
 		int notifications = 0;
@@ -278,7 +596,7 @@ internal static class NativeSongBrowserSmoke
 		=> Descendants((FrameworkElement)view.Handler!.PlatformView!).OfType<ScrollViewer>().First();
 	private static async Task OpenAsync(MainPage page, MauiCollection list, SongRow row)
 	{
-		list.SelectedItem = row;
+		list.UpdateSelectedItems([row]);
 		await WaitAsync(() => page.FindByName<MauiGrid>("PerformanceSurface").IsVisible && (bool)Field(page, "viewerReady")!);
 	}
 	private static (Guid Id, double Y) VisibleAnchor(MauiCollection list)

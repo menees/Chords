@@ -71,6 +71,7 @@ public sealed class SettingsTransferService
 			Metronome = settings.DefaultMetronome,
 			StopMetronomeOnSetlistTransition = settings.StopMetronomeOnSetlistTransition,
 			InputBindings = settings.InputBindings,
+			UseLongChordProDirectiveNames = settings.UseLongChordProDirectiveNames,
 			TitleTemplate = settings.TitleTemplate,
 			SubtitleTemplate = settings.SubtitleTemplate,
 		};
@@ -122,6 +123,7 @@ public sealed class SettingsTransferService
 					DefaultMetronome = snapshot.Metronome,
 					StopMetronomeOnSetlistTransition = snapshot.StopMetronomeOnSetlistTransition,
 					InputBindings = snapshot.InputBindings,
+					UseLongChordProDirectiveNames = snapshot.UseLongChordProDirectiveNames,
 					TitleTemplate = snapshot.TitleTemplate,
 					SubtitleTemplate = snapshot.SubtitleTemplate,
 					Revision = BookApplicationSession.NextRevision(database.BookSettings.Revision, deviceId, now),

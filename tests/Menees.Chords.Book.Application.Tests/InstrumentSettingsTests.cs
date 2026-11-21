@@ -141,8 +141,8 @@ public sealed class InstrumentSettingsTests
 		acoustic.Html!.ShouldContain("class=\"metadata-value\">Db</span>");
 		BookSongPresentation raised = await session.GetPresentationAsync(song, activeInstrumentId: piano, transposeOffset: 2, cancellationToken: token);
 		raised.OriginalKey.ShouldBe("Db");
-		raised.Html!.ShouldContain("class=\"metadata-value\">Eb</span>");
-		raised.Html!.ShouldContain(">Eb</span>");
+		raised.Html!.ShouldContain("class=\"metadata-value\">D#</span>");
+		raised.Html!.ShouldContain(">D#</span>");
 		(await session.GetPresentationAsync(song, activeInstrumentId: guitar, cancellationToken: token)).Html.ShouldBe(acoustic.Html);
 		(await session.GetSongEditAsync(song, token)).Text.ShouldBe(Source);
 	}
@@ -210,6 +210,24 @@ public sealed class InstrumentSettingsTests
 		chart.Html!.ShouldContain(">Db</span>");
 		chart.Html!.ShouldContain(">Gb</span>");
 		chart.Html!.ShouldContain(">Ab/C</span>");
+	}
+
+	[TestMethod]
+	[DataRow(8, "F#", "F♯ (+8)")]
+	[DataRow(-4, "Gb", "G♭ (-4)")]
+	[DataRow(0, "Bb", "B♭ (0)")]
+	public async Task QuickTransposeUsesDirectionalSpellingForTheSamePitch(int offset, string chord, string label)
+	{
+		var token = this.TestContext.CancellationToken;
+		var (session, service, _, _, device, _, guitar) = await CreateAsync(token);
+		Guid song = await session.CreateSongAsync("Quick spelling", [], [], "{key: Bb}\r\n[Bb]Words", device, token);
+		await service.SaveSongSettingsAsync(
+			service.GetSongSettings(song, guitar), new(Spelling: AccidentalPreference.Flats), device, cancellationToken: token);
+		BookSongPresentation chart = await session.GetPresentationAsync(
+			song, activeInstrumentId: guitar, transposeOffset: offset, cancellationToken: token);
+		chart.OriginalKey.ShouldBe("Bb");
+		chart.Html!.ShouldContain($">{chord}</span>");
+		TransposeChoice.GetLabel(chart.OriginalKey, offset).ShouldBe(label);
 	}
 
 	[TestMethod]
@@ -284,7 +302,7 @@ public sealed class InstrumentSettingsTests
 		await service.SaveSongSettingsAsync(original, new(2, 2, CapoBehavior.DisplayOnly), device, cancellationToken: token);
 		BookSongPresentation sounding = await session.GetPresentationAsync(song, activeInstrumentId: guitar, cancellationToken: token);
 		sounding.Html!.ShouldContain(">D</span>");
-		sounding.PerformanceDescription!.ShouldContain("Capo 2 (None)");
+		sounding.PerformanceDescription.ShouldBe("Transpose +2 · Capo 2");
 		await service.SaveSongSettingsAsync(
 			service.GetSongSettings(song, guitar), new(2, 2, CapoBehavior.AffectsShownChords), device, cancellationToken: token);
 		(await session.GetPresentationAsync(song, activeInstrumentId: guitar, cancellationToken: token)).Html!.ShouldContain(">C</span>");

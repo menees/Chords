@@ -7,6 +7,7 @@
 	</PropertyGroup>
 	<ItemGroup>
 		<ProjectReference Include="..\Menees.Chords\Menees.Chords.csproj" />
+		<InternalsVisibleTo Include="Menees.Chords.Book.Application" />
 	</ItemGroup>
 	<ItemGroup>
 		<InternalsVisibleTo Include="Menees.Chords.Db.Tests" />

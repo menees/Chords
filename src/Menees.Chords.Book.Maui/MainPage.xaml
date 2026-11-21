@@ -7,24 +7,24 @@
 	Title="ChordBook">
 	<Grid>
 		<Grid x:Name="ManagementSurface" RowDefinitions="Auto,Auto,Auto,*,Auto" BackgroundColor="{DynamicResource AppBackground}">
-			<Grid x:Name="ManagementBookToolbar" Padding="8" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="8" BackgroundColor="{DynamicResource AppSurface}">
+			<Grid x:Name="ManagementBookToolbar" Padding="8" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8" BackgroundColor="{DynamicResource AppSurface}">
 				<local:FluentIconButton x:Name="ManagementBackButton" IsVisible="False" Icon="ArrowLeft" Description="Back" Clicked="HandleBackClicked" />
 				<Label x:Name="BookName" Grid.Column="1" FontSize="22" FontAttributes="Bold" VerticalOptions="Center" />
 
-				<local:FluentIconButton x:Name="NewBookButton" Grid.Column="2" Icon="BookAdd" Description="New Book" Clicked="HandleNewBookClicked" />
-				<local:OpenBookSplitButton x:Name="OpenBookButton" Grid.Column="3" HeightRequest="32" VerticalOptions="Center" Clicked="HandleOpenBookClicked" />
-				<local:FluentIconButton x:Name="RenameBookButton" Grid.Column="4" Icon="Settings" Description="Options" Clicked="HandleBookActionsClicked" />
-				<local:FluentIconButton x:Name="ImportButton" Grid.Column="5" Icon="ArrowImport" Description="Import" Clicked="HandleImportClicked" />
+				<local:FluentIconButton x:Name="NewSongButton" Grid.Column="2" Icon="DocumentOnePageAdd" Description="New Song" Clicked="HandleNewSongClicked" />
+				<local:FluentIconButton x:Name="NewBookButton" Grid.Column="3" Icon="BookAdd" Description="New Book" Clicked="HandleNewBookClicked" />
+				<local:OpenBookSplitButton x:Name="OpenBookButton" Grid.Column="4" HeightRequest="32" VerticalOptions="Center" Clicked="HandleOpenBookClicked" />
+				<local:FluentIconButton x:Name="RenameBookButton" Grid.Column="5" Icon="Settings" Description="Options" Clicked="HandleBookActionsClicked" />
+				<local:FluentIconButton x:Name="ImportButton" Grid.Column="6" Icon="ArrowImport" Description="Import" Clicked="HandleImportClicked" />
 			</Grid>
 
 			<local:BookTabs x:Name="ManagementTabs" Grid.Row="1" HeightRequest="48" SelectionChanged="HandleManagementTabChanged" />
 
-			<Grid x:Name="SongToolbar" Grid.Row="2" Padding="12,4" ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8" BackgroundColor="{DynamicResource AppBackground}">
+			<Grid x:Name="SongToolbar" Grid.Row="2" Padding="12,4" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" BackgroundColor="{DynamicResource AppBackground}">
 				<local:FluentIconButton Icon="Filter" Description="Views" Clicked="HandleViewActionsClicked" />
 				<SearchBar x:Name="SongSearch" Grid.Column="1" Placeholder="Search titles, artists, tags, and metadata" TextChanged="HandleSearchTextChanged" />
 				<local:ArchiveToggle x:Name="ShowArchived" Grid.Column="2" CheckedChanged="HandleShowArchivedChanged" />
 				<local:FluentIconButton Grid.Column="3" Icon="MultiselectLtr" Description="Select" Clicked="HandleSelectSongsClicked" />
-				<local:FluentIconButton Grid.Column="4" Icon="DocumentOnePageAdd" Description="New Song" Clicked="HandleNewSongClicked" />
 			</Grid>
 
 			<FlexLayout x:Name="SongSelectionToolbar" Grid.Row="2" IsVisible="False" Padding="12,4" Direction="Row" Wrap="Wrap" JustifyContent="SpaceBetween" AlignItems="Center" BackgroundColor="{DynamicResource AppSurface}">
@@ -41,55 +41,57 @@
 				</HorizontalStackLayout>
 			</FlexLayout>
 
-			<Grid SizeChanged="HandleJumpViewportChanged" x:Name="SongSurface" Grid.Row="3" ColumnDefinitions="*,Auto" RowDefinitions="Auto,*">
-				<local:CatalogGrid x:Name="SongHeader" IsHeader="True" CompactOnNarrow="True" IsVisible="False" Margin="8,0,2,0"
-					BackgroundColor="{DynamicResource AppSurface}" SizeChanged="HandleCatalogHeaderSizeChanged">
-					<local:CatalogCell Text="Title" FontAttributes="Bold" />
-					<local:CatalogCell Text="Artist" FontAttributes="Bold" local:CatalogGrid.Field="Artist" />
-					<local:CatalogCell Text="Key" FontAttributes="Bold" local:CatalogGrid.Field="Key" />
-					<local:CatalogCell Text="BPM" FontAttributes="Bold" HorizontalTextAlignment="End" local:CatalogGrid.Field="Tempo" />
-					<local:CatalogCell Text="Capo" FontAttributes="Bold" HorizontalTextAlignment="End" local:CatalogGrid.Field="Capo" />
-					<local:CatalogCell Text="Tags" FontAttributes="Bold" local:CatalogGrid.Field="Tags" />
-				</local:CatalogGrid>
-				<CollectionView
-					x:Name="SongList"
-					Grid.Row="1"
-					Margin="8,0,2,0"
-					IsGrouped="True"
-					ItemSizingStrategy="MeasureAllItems"
-					SelectionMode="Single"
-					SelectionChanged="HandleSongSelectionChanged">
-					<CollectionView.ItemsLayout>
-						<LinearItemsLayout Orientation="Vertical" ItemSpacing="0" />
-					</CollectionView.ItemsLayout>
-					<CollectionView.GroupHeaderTemplate>
-						<DataTemplate x:DataType="local:SongGroup">
-							<Label
-								Text="{Binding Key}"
-								Padding="8,2"
-								FontAttributes="Bold"
-								TextColor="{DynamicResource AppText}"
-								BackgroundColor="{DynamicResource AppSection}" />
-						</DataTemplate>
-					</CollectionView.GroupHeaderTemplate>
-					<CollectionView.ItemTemplate>
-						<DataTemplate x:DataType="local:SongRow">
-							<local:CatalogGrid ColumnLayout="{Binding ColumnLayout, Source={x:Reference SongHeader}, x:DataType=local:CatalogGrid}">
-								<VerticalStackLayout>
-									<local:CatalogCell Text="{Binding Title}" FontAttributes="{Binding RowFontAttributes}" />
-									<local:CatalogCell Text="{Binding Indicators}" FontSize="12" TextColor="{DynamicResource AppMuted}" />
-								</VerticalStackLayout>
-								<local:CatalogCell Text="{Binding Artist}" local:CatalogGrid.Field="Artist" />
-								<local:CatalogCell Text="{Binding Key}" local:CatalogGrid.Field="Key" />
-								<local:CatalogCell Text="{Binding Tempo}" HorizontalTextAlignment="End" local:CatalogGrid.Field="Tempo" />
-								<local:CatalogCell Text="{Binding Capo}" HorizontalTextAlignment="End" local:CatalogGrid.Field="Capo" />
-								<local:CatalogCell Text="{Binding Tags}" local:CatalogGrid.Field="Tags" />
-							</local:CatalogGrid>
-						</DataTemplate>
-					</CollectionView.ItemTemplate>
-				</CollectionView>
+			<Grid SizeChanged="HandleJumpViewportChanged" x:Name="SongSurface" Grid.Row="3" ColumnDefinitions="*,Auto">
+				<Grid RowDefinitions="Auto,*">
+					<local:CatalogGrid x:Name="SongHeader" IsHeader="True" CompactOnNarrow="True" IsVisible="False" Margin="8,0,2,0"
+						BackgroundColor="{DynamicResource AppSurface}" SizeChanged="HandleCatalogHeaderSizeChanged">
+						<local:CatalogCell Text="Title" FontAttributes="Bold" />
+						<local:CatalogCell Text="Artist" FontAttributes="Bold" local:CatalogGrid.Field="Artist" />
+						<local:CatalogCell Text="Key" FontAttributes="Bold" local:CatalogGrid.Field="Key" />
+						<local:CatalogCell Text="BPM" FontAttributes="Bold" HorizontalTextAlignment="End" local:CatalogGrid.Field="Tempo" />
+						<local:CatalogCell Text="Capo" FontAttributes="Bold" HorizontalTextAlignment="End" local:CatalogGrid.Field="Capo" />
+						<local:CatalogCell Text="Tags" FontAttributes="Bold" local:CatalogGrid.Field="Tags" />
+					</local:CatalogGrid>
+					<CollectionView
+						x:Name="SongList"
+						Grid.Row="1"
+						Margin="8,0,2,0"
+						IsGrouped="True"
+						ItemSizingStrategy="MeasureAllItems"
+						SelectionMode="Multiple"
+						SelectionChanged="HandleSongSelectionChanged">
+						<CollectionView.ItemsLayout>
+							<LinearItemsLayout Orientation="Vertical" ItemSpacing="0" />
+						</CollectionView.ItemsLayout>
+						<CollectionView.GroupHeaderTemplate>
+							<DataTemplate x:DataType="local:SongGroup">
+								<Label
+									Text="{Binding Key}"
+									Padding="8,2"
+									FontAttributes="Bold"
+									TextColor="{DynamicResource AppText}"
+									BackgroundColor="{DynamicResource AppSection}" />
+							</DataTemplate>
+						</CollectionView.GroupHeaderTemplate>
+						<CollectionView.ItemTemplate>
+							<DataTemplate x:DataType="local:SongRow">
+								<local:CatalogGrid ColumnLayout="{Binding ColumnLayout, Source={x:Reference SongHeader}, x:DataType=local:CatalogGrid}">
+									<VerticalStackLayout>
+										<local:CatalogCell Text="{Binding Title}" FontAttributes="{Binding RowFontAttributes}" />
+										<local:CatalogCell Text="{Binding Indicators}" FontSize="12" TextColor="{DynamicResource AppMuted}" />
+									</VerticalStackLayout>
+									<local:CatalogCell Text="{Binding Artist}" local:CatalogGrid.Field="Artist" />
+									<local:CatalogCell Text="{Binding Key}" local:CatalogGrid.Field="Key" />
+									<local:CatalogCell Text="{Binding Tempo}" HorizontalTextAlignment="End" local:CatalogGrid.Field="Tempo" />
+									<local:CatalogCell Text="{Binding Capo}" HorizontalTextAlignment="End" local:CatalogGrid.Field="Capo" />
+									<local:CatalogCell Text="{Binding Tags}" local:CatalogGrid.Field="Tags" />
+								</local:CatalogGrid>
+							</DataTemplate>
+						</CollectionView.ItemTemplate>
+					</CollectionView>
+				</Grid>
 
-				<ScrollView x:Name="SongJumps" Grid.Column="1" Grid.RowSpan="2" WidthRequest="56" MinimumHeightRequest="0" Orientation="Vertical" VerticalScrollBarVisibility="Always">
+				<ScrollView x:Name="SongJumps" Grid.Column="1" WidthRequest="56" MinimumHeightRequest="0" Orientation="Vertical" VerticalScrollBarVisibility="Always">
 					<VerticalStackLayout x:Name="JumpLetters" Spacing="0" Padding="2,0" />
 				</ScrollView>
 			</Grid>
@@ -102,42 +104,44 @@
 						<local:ArchiveToggle x:Name="ShowArchivedSetlists" Grid.Column="2" CheckedChanged="HandleShowArchivedSetlistsChanged" />
 						<local:FluentIconButton Grid.Column="3" Icon="LayerDiagonal" Description="New Setlist" Clicked="HandleNewSetlistClicked" />
 					</Grid>
-					<Grid Grid.Row="1" ColumnDefinitions="*,Auto" RowDefinitions="Auto,*" SizeChanged="HandleJumpViewportChanged">
-						<local:CatalogGrid x:Name="SetlistHeader" IsHeader="True" IsVisible="False" Margin="8,0,2,0"
-							BackgroundColor="{DynamicResource AppSurface}" SizeChanged="HandleCatalogHeaderSizeChanged">
-							<local:CatalogCell Text="Setlist" FontAttributes="Bold" />
-							<local:CatalogCell Text="Songs" FontAttributes="Bold" HorizontalTextAlignment="End" local:CatalogGrid.Field="Songs" />
-							<local:CatalogCell Text="Date" FontAttributes="Bold" local:CatalogGrid.Field="Date" />
-							<local:CatalogCell Text="Duration" FontAttributes="Bold" local:CatalogGrid.Field="Duration" />
-						</local:CatalogGrid>
-						<CollectionView
-							x:Name="SetlistList"
-							Grid.Row="1"
-							Margin="8,0,2,0"
-							IsGrouped="True"
-							ItemSizingStrategy="MeasureAllItems"
-							SelectionMode="Single"
-							SelectionChanged="HandleSetlistSelected">
-							<CollectionView.GroupHeaderTemplate>
-								<DataTemplate x:DataType="local:SetlistGroup">
-									<Label Text="{Binding Key}" Padding="8,2" FontAttributes="Bold" TextColor="{DynamicResource AppText}" BackgroundColor="{DynamicResource AppSection}" />
-								</DataTemplate>
-							</CollectionView.GroupHeaderTemplate>
-							<CollectionView.ItemTemplate>
-								<DataTemplate x:DataType="local:SetlistRow">
-									<local:CatalogGrid ColumnLayout="{Binding ColumnLayout, Source={x:Reference SetlistHeader}, x:DataType=local:CatalogGrid}">
-										<VerticalStackLayout>
-											<local:CatalogCell Text="{Binding Name}" FontAttributes="{Binding RowFontAttributes}" />
-											<local:CatalogCell Text="{Binding ArchiveText}" FontSize="12" TextColor="{DynamicResource AppMuted}" />
-										</VerticalStackLayout>
-										<local:CatalogCell Text="{Binding EntryCount, StringFormat='{0:N0}'}" HorizontalTextAlignment="End" local:CatalogGrid.Field="Songs" />
-										<local:CatalogCell Text="{Binding DateText}" local:CatalogGrid.Field="Date" />
-										<local:CatalogCell Text="{Binding DurationText}" local:CatalogGrid.Field="Duration" />
-									</local:CatalogGrid>
-								</DataTemplate>
-							</CollectionView.ItemTemplate>
-						</CollectionView>
-						<ScrollView Grid.Column="1" Grid.RowSpan="2" WidthRequest="56" MinimumHeightRequest="0" Orientation="Vertical" VerticalScrollBarVisibility="Always">
+					<Grid Grid.Row="1" ColumnDefinitions="*,Auto" SizeChanged="HandleJumpViewportChanged">
+						<Grid RowDefinitions="Auto,*">
+							<local:CatalogGrid x:Name="SetlistHeader" IsHeader="True" IsVisible="False" Margin="8,0,2,0"
+								BackgroundColor="{DynamicResource AppSurface}" SizeChanged="HandleCatalogHeaderSizeChanged">
+								<local:CatalogCell Text="Setlist" FontAttributes="Bold" />
+								<local:CatalogCell Text="Songs" FontAttributes="Bold" HorizontalTextAlignment="End" local:CatalogGrid.Field="Songs" />
+								<local:CatalogCell Text="Date" FontAttributes="Bold" local:CatalogGrid.Field="Date" />
+								<local:CatalogCell Text="Duration" FontAttributes="Bold" local:CatalogGrid.Field="Duration" />
+							</local:CatalogGrid>
+							<CollectionView
+								x:Name="SetlistList"
+								Grid.Row="1"
+								Margin="8,0,2,0"
+								IsGrouped="True"
+								ItemSizingStrategy="MeasureAllItems"
+								SelectionMode="Single"
+								SelectionChanged="HandleSetlistSelected">
+								<CollectionView.GroupHeaderTemplate>
+									<DataTemplate x:DataType="local:SetlistGroup">
+										<Label Text="{Binding Key}" Padding="8,2" FontAttributes="Bold" TextColor="{DynamicResource AppText}" BackgroundColor="{DynamicResource AppSection}" />
+									</DataTemplate>
+								</CollectionView.GroupHeaderTemplate>
+								<CollectionView.ItemTemplate>
+									<DataTemplate x:DataType="local:SetlistRow">
+										<local:CatalogGrid ColumnLayout="{Binding ColumnLayout, Source={x:Reference SetlistHeader}, x:DataType=local:CatalogGrid}">
+											<VerticalStackLayout>
+												<local:CatalogCell Text="{Binding Name}" FontAttributes="{Binding RowFontAttributes}" />
+												<local:CatalogCell Text="{Binding ArchiveText}" FontSize="12" TextColor="{DynamicResource AppMuted}" />
+											</VerticalStackLayout>
+											<local:CatalogCell Text="{Binding EntryCount, StringFormat='{0:N0}'}" HorizontalTextAlignment="End" local:CatalogGrid.Field="Songs" />
+											<local:CatalogCell Text="{Binding DateText}" local:CatalogGrid.Field="Date" />
+											<local:CatalogCell Text="{Binding DurationText}" local:CatalogGrid.Field="Duration" />
+										</local:CatalogGrid>
+									</DataTemplate>
+								</CollectionView.ItemTemplate>
+							</CollectionView>
+						</Grid>
+						<ScrollView Grid.Column="1" WidthRequest="56" MinimumHeightRequest="0" Orientation="Vertical" VerticalScrollBarVisibility="Always">
 							<VerticalStackLayout x:Name="SetlistJumpLetters" Spacing="0" Padding="2,0" />
 						</ScrollView>
 					</Grid>
@@ -228,7 +232,7 @@
 		</Grid>
 
 		<Grid x:Name="PerformanceSurface" IsVisible="False" RowDefinitions="Auto,Auto,*" BackgroundColor="Black">
-			<local:ScreenHeader Padding="8" BackRequested="HandleBackClicked" BackgroundColor="{DynamicResource AppSurface}">
+			<local:ScreenHeader x:Name="PerformanceHeader" Padding="8" BackRequested="HandleBackClicked" BackgroundColor="{DynamicResource AppSurface}">
 				<Label
 					x:Name="PerformanceTitle" FlexLayout.Grow="1" FlexLayout.Basis="160"
 					FontSize="18"
@@ -237,7 +241,10 @@
 					HorizontalTextAlignment="Center"
 					VerticalOptions="Center"
 					LineBreakMode="TailTruncation" />
-				<Label x:Name="PerformancePosition" TextColor="{DynamicResource AppMuted}" VerticalOptions="Center" />
+				<Label x:Name="PerformanceContext" IsVisible="False" MaximumWidthRequest="180" LineBreakMode="TailTruncation"
+					TextColor="{DynamicResource AppMuted}" VerticalOptions="Center" />
+				<Label x:Name="PerformancePosition" FlexLayout.Shrink="0" LineBreakMode="NoWrap"
+					TextColor="{DynamicResource AppMuted}" VerticalOptions="Center" />
 				<local:FluentIconButton Margin="3,0" FlexLayout.Shrink="0" x:Name="PreviousSongButton" Icon="Previous" Description="Previous" Clicked="HandlePreviousSongClicked" />
 				<local:FluentIconButton Margin="3,0" FlexLayout.Shrink="0" x:Name="PerformanceAddButton" Icon="LayerDiagonalAdd" Description="Add to Setlist" Clicked="HandleAddToSetlistClicked" />
 				<local:FluentIconButton Margin="3,0" FlexLayout.Shrink="0" x:Name="NextSongButton" Icon="Next" Description="Next" Clicked="HandleNextSongClicked" />
@@ -252,8 +259,7 @@
 							Clicked="HandlePerformanceBeatClicked" />
 					</Grid>
 				</HorizontalStackLayout>
-				<HorizontalStackLayout Spacing="4" Margin="6,0">
-
+				<HorizontalStackLayout x:Name="QuickDisplayControls" FlexLayout.Shrink="0" Spacing="4" Margin="6,0" IsVisible="False">
 					<local:TransposePicker x:Name="QuickTranspose" Changed="HandleQuickDisplayChanged" />
 					<Picker ToolTipProperties.Text="Notation" x:Name="QuickNotation" WidthRequest="125" SelectedIndexChanged="HandleQuickDisplayChanged" />
 				</HorizontalStackLayout>
@@ -267,6 +273,9 @@
 				Navigated="HandleSongViewerNavigated"
 				Unloaded="HandleSongViewerUnloaded"
 				SizeChanged="HandleSongViewerSizeChanged" />
+			<Label x:Name="ViewerLoading" Grid.Row="2" IsVisible="False" InputTransparent="True"
+				BackgroundColor="{DynamicResource AppBackground}" TextColor="{DynamicResource AppMuted}"
+				HorizontalTextAlignment="Center" VerticalTextAlignment="Center" Padding="16" />
 		</Grid>
 	</Grid>
 </ContentPage>

@@ -30,11 +30,21 @@
 	assert(boundaries.length === 1, 'No premature boundary');
 	for (const index of [40, 1, 98, 4]) viewer.goToPage(index);
 	await wait(() => page() === '5');
+	const nav = document.querySelector('nav');
+	const viewport = document.querySelector('#viewport');
+	const navBounds = nav.getBoundingClientRect(), sheetBounds = viewport.getBoundingClientRect();
+	assert(innerWidth > innerHeight && navBounds.right <= sheetBounds.left + 1 && navBounds.height >= innerHeight - 1,
+		'Landscape toolbar is docked to the left');
+	assert(sheetBounds.top < 1 && Math.abs(sheetBounds.height - innerHeight) < 1, 'Landscape sheet gets the full viewport height');
 	const oldWidth = innerWidth;
 	chrome.webview.postMessage('resize');
 	await wait(() => innerWidth !== oldWidth);
 	await new Promise(resolve => setTimeout(resolve, 300));
 	assert(state().page === 4, 'Resize preserves page');
+	assert(innerHeight > innerWidth && nav.getBoundingClientRect().bottom <= viewport.getBoundingClientRect().top + 1,
+		'Portrait toolbar moves to the top');
+	assert(nav.getBoundingClientRect().width >= innerWidth - 1, 'Portrait toolbar spans the viewport');
+	assert(document.documentElement.scrollHeight <= innerHeight + 1, 'Toolbar orientation does not scroll the whole window');
 	viewer.restorePosition({ page: 7, zoom: 2 });
 	await wait(() => page() === '8');
 	assert(state().zoom === 2, 'Zoom restoration');

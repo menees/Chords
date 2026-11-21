@@ -25,10 +25,13 @@ public sealed class SongVersionComparison
 
 	internal string ExpectedJson { get; }
 
-	/// <summary>Places older source content on the left without rereading either captured sheet.</summary>
+	/// <summary>Places the recovered version before its current counterpart, or orders other sheets by edit time.</summary>
 	public SongVersionComparison WithChronologicalOrder()
-		=> this.Left.ModifiedUtc <= this.Right.ModifiedUtc ? this
-			: new(this.BookId, this.SongId, this.ExpectedJson, this.Right, this.Left, this.CanResolve);
+	{
+		bool swap = this.Right.WinningSheetId == this.Left.Id
+			|| (this.Left.WinningSheetId != this.Right.Id && this.Left.ModifiedUtc > this.Right.ModifiedUtc);
+		return swap ? new(this.BookId, this.SongId, this.ExpectedJson, this.Right, this.Left, this.CanResolve) : this;
+	}
 
 	/// <summary>Describes the selected resolution and only the sheet usages it will redirect.</summary>
 	public (string Title, string Message, string Accept) GetConfirmation(SongVersionChoice choice)

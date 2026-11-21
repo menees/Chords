@@ -1,6 +1,7 @@
 #region Using Directives
 
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Menees.Chords.Book.Application;
 using Menees.Chords.Db;
@@ -27,6 +28,7 @@ public sealed partial class BookSession : IDisposable
 	private const string StagePattern = ".*.chordbook-stage-*";
 	private const double AbandonedStageMinutes = 1;
 	private readonly BookApplicationSession application;
+	private readonly ConditionalWeakTable<SongCatalogItem, SongRow> songRows = [];
 	private FileSystemBookStore? store;
 	private BookLocation? location;
 	private string? booksRoot;
@@ -194,12 +196,12 @@ public sealed partial class BookSession : IDisposable
 		return results.Count;
 	}
 
-	public IReadOnlyList<SongRow> SearchSongs(string? query, bool includeArchived)
+	public IReadOnlyList<SongRow> SearchSongs(string? query, bool includeArchived, bool useLegacySyntax = false)
 	{
 		return
 		[
-			.. this.application.Search(query, includeArchived)
-				.Select(song => new SongRow(song)),
+			.. this.application.Search(query, includeArchived, useLegacySyntax)
+				.Select(song => this.songRows.GetValue(song, static item => new(item))),
 		];
 	}
 
@@ -371,7 +373,7 @@ public sealed partial class BookSession : IDisposable
 			throw;
 		}
 
-		progress.Report(new("Opening the downloaded book…"));
+		progress.Report(new("Opening the downloaded book…") { Phase = Sync.BookSyncPhase.Finishing });
 		await this.SwitchAsync(nextStore, nextLocation, CancellationToken.None).ConfigureAwait(false);
 	}
 

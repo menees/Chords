@@ -127,7 +127,7 @@ public partial class MainPage
 		=> await this.RunBookMutationAsync(async () =>
 		{
 			string[] actions = ["Resume Last Performance", "Rename Book", "Review Folder Changes", "Display Defaults",
-				"Metronome Defaults", "Instruments", "Keyboard and Pedals", "Backup and Restore", "Validate Book",
+				"Metronome Defaults", "Editor Defaults", "Instruments", "Keyboard and Pedals", "Backup and Restore", "Validate Book",
 				"OneDrive", "File Associations", "Appearance"];
 			string? action = await this.DisplayActionSheetAsync("Options", "Cancel", null, actions)
 				.ConfigureAwait(true);
@@ -202,6 +202,12 @@ public partial class MainPage
 				await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
 				await page.Completion.ConfigureAwait(true);
 			}
+			else if (action == "Editor Defaults")
+			{
+				EditorSettingsPage page = new(this.session);
+				await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
+				await page.Completion.ConfigureAwait(true);
+			}
 			else if (action == "Display Defaults")
 			{
 				DisplaySettingsPage page = new(this.session, null);
@@ -230,9 +236,14 @@ public partial class MainPage
 		{
 			SongEditorPage editor = new(this.session);
 			await ScreenNavigation.PushAsync(this, editor).ConfigureAwait(true);
-			if (await editor.Completion.ConfigureAwait(true))
+			if (await editor.Completion.ConfigureAwait(true) && editor.SavedSongId is Guid id)
 			{
-				this.RefreshCatalogAfterEdit("Song created. Clear the search if it is hidden by the current filter.");
+				this.session.RecordSongAccess(id);
+				this.RefreshCatalogAfterEdit("Song created.");
+				SongRow song = this.allSongs.Single(item => item.Id == id);
+				this.performanceSetlistId = null;
+				this.performanceEntryIds = [];
+				await this.ShowSongAsync(song, [song], 0, null).ConfigureAwait(true);
 			}
 		}).ConfigureAwait(true);
 
@@ -316,7 +327,10 @@ public partial class MainPage
 			this.pausedMetronomeSettings = null;
 		}
 
-		this.PerformanceBeatControl.IsVisible = this.metronomePanel is null && (running || this.pausedMetronomeSettings is not null);
+		bool showBeats = this.metronomePanel is null && (running || this.pausedMetronomeSettings is not null);
+		bool visibilityChanged = showBeats != this.PerformanceBeatControl.IsVisible;
+		int previousBeatCount = this.PerformanceBeats.Count;
+		this.PerformanceBeatControl.IsVisible = showBeats;
 		if (this.PerformanceBeatControl.IsVisible)
 		{
 			string action = running ? "Stop metronome" : "Start metronome";
@@ -331,6 +345,34 @@ public partial class MainPage
 				this.pausedMetronomeSettings?.BeatsPerMeasure ?? this.metronome.BeatsPerMeasure,
 				beat,
 				this.metronome.AccentFirstBeat && beat == 1);
+		}
+
+		if (visibilityChanged || this.PerformanceBeats.Count != previousBeatCount)
+		{
+			this.UpdatePerformanceToolbar();
+		}
+	}
+
+	private void UpdatePerformanceToolbar()
+	{
+		this.QuickDisplayControls.IsVisible = this.showingHtmlChart;
+		double available = this.PerformanceHeader.ActionWidth;
+		if (this.showingHtmlChart && available > 0)
+		{
+			double required = FlexLayout.GetBasis(this.PerformanceTitle).Length + this.PerformanceTitle.Margin.HorizontalThickness;
+			foreach (IView action in this.PerformanceHeader.Actions)
+			{
+				if (action.Visibility != Visibility.Collapsed
+					&& !ReferenceEquals(action, this.PerformanceTitle) && !ReferenceEquals(action, this.QuickDisplayControls))
+				{
+					// FlexLayout also applies the item's margins outside its measured width.
+					required += action.Measure(double.PositiveInfinity, double.PositiveInfinity).Width + action.Margin.HorizontalThickness;
+				}
+			}
+
+			double withSteps = required + (2 * this.QuickDisplayControls.Margin.HorizontalThickness) + TransposePicker.ExpandedWidth;
+			this.QuickTranspose.ShowStepButtons = available >= withSteps;
+			this.QuickNotation.IsVisible = available >= withSteps + this.QuickDisplayControls.Spacing + this.QuickNotation.WidthRequest;
 		}
 	}
 
@@ -554,6 +596,7 @@ public partial class MainPage
 		this.ManagementTabs.IsVisible = this.ManagementTabs.IsEnabled = !editing;
 		this.OpenBookButton.IsEnabled = this.NewBookButton.IsEnabled = this.RenameBookButton.IsEnabled
 			= this.ImportButton.IsEnabled = !editing && !this.bookMutationInProgress;
+		this.NewSongButton.IsEnabled = !editing && !this.selectingSongs && !this.bookMutationInProgress;
 		this.UpdateBackButton();
 	}
 

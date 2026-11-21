@@ -24,8 +24,15 @@
 			<CollectionView.ItemTemplate>
 				<DataTemplate x:DataType="local:SongFileRow">
 					<VerticalStackLayout Padding="8" Spacing="2">
-						<Label Text="{Binding Name}" FontAttributes="Bold" LineBreakMode="WordWrap" />
-						<Label Text="{Binding Details}" FontSize="12" />
+						<Label Text="{Binding Name}" FontAttributes="Bold" LineBreakMode="WordWrap">
+							<Label.Triggers>
+								<DataTrigger TargetType="Label" Binding="{Binding IsUserArchived}" Value="True">
+									<Setter Property="TextColor" Value="{DynamicResource AppMuted}" />
+									<Setter Property="FontAttributes" Value="Italic" />
+								</DataTrigger>
+							</Label.Triggers>
+						</Label>
+						<Label Text="{Binding Details}" FontSize="12" TextColor="{DynamicResource AppMuted}" />
 					</VerticalStackLayout>
 				</DataTemplate>
 			</CollectionView.ItemTemplate>

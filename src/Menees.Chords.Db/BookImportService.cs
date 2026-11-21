@@ -36,7 +36,7 @@ public static class BookImportService
 		=> CreateSongAsync(store, location, title, artists, tags, text, deviceId, null, cancellationToken);
 
 	/// <summary>Creates authored text and independent scalar catalog metadata in one atomic import.</summary>
-	public static async Task<BookImportResult> CreateSongAsync(
+	public static Task<BookImportResult> CreateSongAsync(
 		IBookStore store,
 		BookLocation location,
 		string title,
@@ -46,12 +46,29 @@ public static class BookImportService
 		Guid deviceId,
 		IReadOnlyDictionary<string, IReadOnlyList<string>>? metadata,
 		CancellationToken cancellationToken = default)
+		=> CreateSongAsync(store, location, title, artists, tags, text, deviceId, metadata, [], cancellationToken);
+
+	/// <summary>Creates a song and appends it to selected setlists in the same transaction.</summary>
+	public static async Task<BookImportResult> CreateSongAsync(
+		IBookStore store,
+		BookLocation location,
+		string title,
+		IReadOnlyList<string> artists,
+		IReadOnlyList<string> tags,
+		string text,
+		Guid deviceId,
+		IReadOnlyDictionary<string, IReadOnlyList<string>>? metadata,
+		IReadOnlyList<Guid> addToSetlists,
+		CancellationToken cancellationToken = default)
 	{
 		ArgumentNullException.ThrowIfNull(store);
-		ArgumentException.ThrowIfNullOrWhiteSpace(title);
 		ArgumentNullException.ThrowIfNull(artists);
 		ArgumentNullException.ThrowIfNull(tags);
-		ArgumentException.ThrowIfNullOrWhiteSpace(text);
+		if (string.IsNullOrWhiteSpace(text))
+		{
+			throw new ArgumentException("Enter song text before saving.");
+		}
+
 		byte[] bytes = new UTF8Encoding(false, true).GetBytes(text);
 		SongFileAnalysis analysis = SongFileAnalyzer.Analyze(bytes, "New Song.txt");
 		if (analysis.MediaKind != MediaKind.Text || analysis.SourceFormat == SourceFormat.OpenSongXml)
@@ -59,13 +76,22 @@ public static class BookImportService
 			throw new InvalidOperationException("Paste ChordPro, chord-over-text, or mixed song text. Import PDF and OpenSong files instead.");
 		}
 
+		string catalogTitle = string.IsNullOrWhiteSpace(title)
+			? analysis.AuthoredTitle ?? throw new ArgumentException("Enter a title in the Title field or add a {title: ...} directive.")
+			: title;
+		string[] catalogArtists = [.. artists.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value.Trim())];
+		string[] catalogTags = [.. tags.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value.Trim())];
+
 		Task<PendingImport> Read() => Task.FromResult(new PendingImport(
 			"New Song.txt", new MemoryStream(bytes, writable: false), SongFileAnalyzer.Hash(bytes), analysis));
 		void Initialize(Song song)
 		{
-			song.Title = title.Trim();
-			song.Artists = [.. artists.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value.Trim())];
-			song.Tags = [.. tags.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value.Trim())];
+			song.Title = catalogTitle.Trim();
+			song.Artists = catalogArtists.Length == 0 ? [.. analysis.Artists] : [.. catalogArtists];
+			song.Tags = catalogTags.Length == 0
+				? [.. analysis.GetValues("tag").Concat(analysis.GetValues("tags"))
+					.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value.Trim()).Distinct(StringComparer.OrdinalIgnoreCase)]
+				: [.. catalogTags];
 			if (metadata is not null)
 			{
 				foreach ((string name, IReadOnlyList<string> values) in metadata)
@@ -78,7 +104,7 @@ public static class BookImportService
 		}
 
 		IReadOnlyList<BookImportResult> results = await ImportAsync(
-			store, location, [Read], deviceId, skipDuplicates: false, cancellationToken, Initialize).ConfigureAwait(false);
+			store, location, [Read], deviceId, skipDuplicates: false, cancellationToken, Initialize, addToSetlists: addToSetlists).ConfigureAwait(false);
 		return results[0];
 	}
 
@@ -314,7 +340,8 @@ public static class BookImportService
 		CancellationToken cancellationToken,
 		Action<Song>? initializeSong = null,
 		Guid? targetSongId = null,
-		string? expectedCatalog = null)
+		string? expectedCatalog = null,
+		IReadOnlyList<Guid>? addToSetlists = null)
 	{
 		string expectedJson = await store.ReadDatabaseJsonAsync(location, cancellationToken).ConfigureAwait(false);
 		if (expectedCatalog is not null && expectedCatalog != expectedJson)
@@ -408,6 +435,8 @@ public static class BookImportService
 
 		if (additions.Count > 0)
 		{
+			SetlistMembership.AddToSetlists(database, addToSetlists ?? [], [.. additions.Select(item => item.SongId)], deviceId, now);
+
 			database.Revision = new()
 			{
 				Revision = database.Revision.Revision + 1,

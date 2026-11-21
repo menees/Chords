@@ -21,6 +21,7 @@ public sealed partial class ScreenHeader : Grid
 		back.VerticalOptions = LayoutOptions.Start;
 		this.Add(back);
 		this.Add(this.actions, 1);
+		this.actions.SizeChanged += (_, _) => this.ActionSizeChanged?.Invoke(this, EventArgs.Empty);
 		this.actions.ChildAdded += (_, args) =>
 		{
 			if (args.Element is View view)
@@ -33,5 +34,9 @@ public sealed partial class ScreenHeader : Grid
 
 	public event EventHandler? BackRequested;
 
+	internal event EventHandler? ActionSizeChanged;
+
 	public IList<IView> Actions => this.actions.Children;
+
+	internal double ActionWidth => this.actions.Width;
 }

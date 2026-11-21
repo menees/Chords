@@ -81,7 +81,7 @@ public static class CloudBookDownloader
 		ArgumentNullException.ThrowIfNull(states);
 		ArgumentOutOfRangeException.ThrowIfLessThan(concurrency, 1);
 		ArgumentOutOfRangeException.ThrowIfGreaterThan(concurrency, MaximumTransferConcurrency);
-		progress?.Report("Reading the cloud book…");
+		BookSyncProgressAdapter.Report(progress, new("Reading the cloud book…") { Phase = BookSyncPhase.Comparing });
 		if (replica is CloudBookLease cloudLease)
 		{
 			await CloudWriteIntent.RecoverDownloadAsync(cloudLease, expectedBookId, progress, cancellationToken).ConfigureAwait(false);
@@ -153,7 +153,7 @@ public static class CloudBookDownloader
 #pragma warning restore CA1031
 		}
 
-		progress?.Report("Saving cloud sync state…");
+		BookSyncProgressAdapter.Report(progress, new("Saving cloud sync state…") { Phase = BookSyncPhase.SavingState });
 		await lease.SaveStateAsync(
 			new(lease.Key)
 			{

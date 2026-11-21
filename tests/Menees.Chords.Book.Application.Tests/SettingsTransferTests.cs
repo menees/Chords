@@ -38,6 +38,10 @@ public sealed class SettingsTransferTests
 		json.ShouldNotContain("revision", Case.Insensitive);
 		json.ShouldNotContain("songs", Case.Insensitive);
 		SettingsTransferService.Read(json).Metronome.Sound.ShouldBe("KickHiHat");
+		SettingsTransferService.Read(json).UseLongChordProDirectiveNames.ShouldBeTrue();
+		var legacy = System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject();
+		legacy.Remove("useLongChordProDirectiveNames").ShouldBeTrue();
+		SettingsTransferService.Read(legacy.ToJsonString()).UseLongChordProDirectiveNames.ShouldBeTrue();
 		Should.Throw<JsonException>(() => SettingsTransferService.Read("{}"));
 		Should.Throw<JsonException>(() => SettingsTransferService.Read(json.Insert(1, "\"deviceId\":\"not-portable\",")));
 		Should.Throw<ArgumentException>(() => SettingsTransferService.Read(json.Replace("\"formatVersion\": 1", "\"formatVersion\": 2")));
@@ -68,6 +72,7 @@ public sealed class SettingsTransferTests
 			settings.Display.FontSize = 26;
 			settings.Metronome.BeatsPerMinute = 83;
 			settings.InputBindings.Clear();
+			settings.UseLongChordProDirectiveNames = false;
 			Guid bookId = session.Database.Id;
 			long revision = session.Database.BookSettings.Revision.Revision;
 			string assetPath = Path.Combine(store.GetDirectory(location), session.Database.SongFiles.Single().RelativePath);
@@ -81,6 +86,10 @@ public sealed class SettingsTransferTests
 
 			settings.Display.FontSize = 40;
 			session.Database.BookSettings.DefaultDisplayProfile.FontSize.ShouldBe(26);
+			session.Database.BookSettings.UseLongChordProDirectiveNames.ShouldBeFalse();
+			SettingsTransferService.Read(transfer.Export()).UseLongChordProDirectiveNames.ShouldBeFalse();
+			await session.ActivateAsync(store, location, token);
+			session.Database!.BookSettings.UseLongChordProDirectiveNames.ShouldBeFalse();
 			session.Database.Id.ShouldBe(bookId);
 			session.Database.Name.ShouldBe("Keep book");
 			session.GetMetronomeSettings(songId).BeatsPerMinute.ShouldBe(97);

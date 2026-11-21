@@ -16,21 +16,47 @@ namespace SetlistSmoke;
 
 internal static class Program
 {
+	private static readonly object ReportLock = new();
+	private static readonly string TracePath = Path.Combine(AppContext.BaseDirectory, "trace.txt");
+	internal static bool BrowseBenchmark { get; } = Environment.GetCommandLineArgs().Contains("--browse-benchmark", StringComparer.Ordinal);
+
 	[STAThread]
 	static void Main()
 	{
-		AppDomain.CurrentDomain.UnhandledException += (_, args) => Result(args.ExceptionObject.ToString()!);
+		Trace(BrowseBenchmark ? "Starting the browsing benchmark" : "Starting the native setlist fixture");
+		AppDomain.CurrentDomain.UnhandledException += (_, args) => Fail(args.ExceptionObject.ToString()!);
+		_ = Task.Run(async () =>
+		{
+			await Task.Delay(TimeSpan.FromMinutes(BrowseBenchmark ? 5 : 2.5));
+			try { Fail("The Windows fixture timed out. The last completed startup or measurement step is below."); }
+			finally { Environment.Exit(2); }
+		});
 		WinRT.ComWrappersSupport.InitializeComWrappers();
 		Microsoft.UI.Xaml.Application.Start(_ =>
 		{
 			SynchronizationContext.SetSynchronizationContext(new Microsoft.UI.Dispatching.DispatcherQueueSynchronizationContext(
 				Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread()));
 			try { new SmokeWindowsApp(); }
-			catch (Exception error) { Result(error.ToString()); Microsoft.UI.Xaml.Application.Current?.Exit(); }
+			catch (Exception error) { Fail(error.ToString()); Microsoft.UI.Xaml.Application.Current?.Exit(); }
 		});
 	}
-	internal static void Result(string value) => File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "result.txt"), value);
-	internal static void Trace(string value) => File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "trace.txt"), value + "\r\n");
+
+	internal static void Result(string value)
+	{
+		lock (ReportLock) File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "result.txt"), value);
+	}
+
+	internal static void Fail(string message) => Result(message + "\r\n\r\n" + ReadTrace());
+
+	internal static string ReadTrace()
+	{
+		lock (ReportLock) return File.Exists(TracePath) ? File.ReadAllText(TracePath) : string.Empty;
+	}
+
+	internal static void Trace(string value)
+	{
+		lock (ReportLock) File.AppendAllText(TracePath, value + "\r\n");
+	}
 }
 
 public sealed partial class SmokeWindowsApp : Microsoft.Maui.MauiWinUIApplication
@@ -42,18 +68,21 @@ public sealed partial class SmokeWindowsApp : Microsoft.Maui.MauiWinUIApplicatio
 
 	public SmokeWindowsApp()
 	{
-		WindowsWebViewProfile.Configure(Path.Combine(AppContext.BaseDirectory, "LocalProfile"));
+		string profile = Program.BrowseBenchmark
+			? Directory.CreateTempSubdirectory("ChordBookBenchmarkWebView-").FullName
+			: Path.Combine(AppContext.BaseDirectory, "LocalProfile");
+		WindowsWebViewProfile.Configure(profile);
 		this.InitializeComponent();
-		_ = Task.Run(async () =>
-		{
-			await Task.Delay(TimeSpan.FromSeconds(150));
-			Program.Result("Timeout: " + File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "trace.txt")));
-			Environment.Exit(2);
-		});
-		this.UnhandledException += (_, args) => { Program.Result(args.Exception.ToString()); args.Handled = true; this.Exit(); };
+		this.UnhandledException += (_, args) => { Program.Fail(args.Exception.ToString()); args.Handled = true; this.Exit(); };
 	}
 	protected override async void OnLaunched(Microsoft.UI.Xaml.LaunchActivatedEventArgs args)
 	{
+		if (Program.BrowseBenchmark)
+		{
+			base.OnLaunched(args);
+			return;
+		}
+
 		if (!await this.activation.StartAsync(paths =>
 		{
 			if (!this.launched) StartupFiles = paths;
@@ -73,6 +102,7 @@ public sealed partial class SmokeWindowsApp : Microsoft.Maui.MauiWinUIApplicatio
 			.AddHandler<BookTabs, BookTabsHandler>()
 			.AddHandler<PositionEntry, PositionEntryHandler>()
 			.AddHandler<OutputEditor, OutputEditorHandler>()
+			.AddHandler<WebView, WindowsWebViewHandler>()
 			.AddHandler<OpenBookSplitButton, FluentIconSplitButtonHandler>()
 			.AddHandler<FluentIconSplitButton, FluentIconSplitButtonHandler>()).Build();
 }
@@ -82,19 +112,27 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 	public SmokeMauiApp() => this.InitializeComponent();
 	protected override Microsoft.Maui.Controls.Window CreateWindow(Microsoft.Maui.IActivationState? activationState)
 	{
-		var loading = new ContentPage { Content = new Label { Text = "Disposable setlist acceptance" } };
+		Label status = new() { Text = Program.BrowseBenchmark ? "Preparing the 10,000-song browsing benchmark…" : "Disposable setlist acceptance" };
+		var loading = new ContentPage { Padding = 24, Content = status };
 		var window = new Microsoft.Maui.Controls.Window(loading) { Width = 1100, Height = 800 };
 		loading.Loaded += async (_, _) =>
 		{
-			try { await RunAsync(window); }
-			catch (Exception error) { Program.Result(error.ToString()); }
+			try { await RunAsync(window, status); }
+			catch (Exception error) { Program.Fail(error.ToString()); }
 			finally { Microsoft.UI.Xaml.Application.Current.Exit(); }
 		};
 		return window;
 	}
 
-	private static async Task RunAsync(Microsoft.Maui.Controls.Window window)
+	private static async Task RunAsync(Microsoft.Maui.Controls.Window window, Label status)
 	{
+		if (Program.BrowseBenchmark)
+		{
+			await NativeSongBrowserBenchmark.RunAsync(window, status);
+			return;
+		}
+
+		await NativeSongBrowserSmoke.VerifyColdViewerAsync(window);
 		await NativeBookStartupSmoke.RunAsync(window);
 		await NativeSongBrowserSmoke.RunAsync(window);
 		Program.Trace("Create synthetic book");
@@ -113,15 +151,35 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 		dated.Value.Date = new DateOnly(2026, 11, 7);
 		await app.SaveSetlistEditAsync(dated, device);
 		using BookSession session = new(app, device);
+		Guid acoustic = await session.Instruments.SaveProfileAsync(null, "Acoustic Guitar", device);
+		Guid electric = await session.Instruments.SaveProfileAsync(null, "Electric Guitar", device);
+		foreach (Guid instrument in new[] { acoustic, electric })
+		{
+			await session.Instruments.SaveSongSettingsAsync(session.Instruments.GetSongSettings(zulu, instrument), new(), device);
+		}
 		typeof(BookSession).GetField("store", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(session, store);
 		typeof(BookSession).GetField("location", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(session, location);
 		typeof(BookSession).GetProperty("DirectoryPath")!.SetValue(session, store.GetDirectory(location));
 		using SilentMetronome metronome = new();
 		MainPage page = new(session, new NoPicker(), metronome);
 		NavigationPage.SetHasNavigationBar(page, false);
-		window.Page = new NavigationPage(page);
+		NavigationPage navigation = new(page);
+		NativeKeyboardSmoke.Attach(navigation);
+		window.Page = navigation;
 		await WaitAsync(() => page.FindByName<Label>("Status").Text.StartsWith("Ready"));
 		Call(page, "ShowManagementTab", true, false);
+		Call(page, "HandleNewSetlistClicked", null, EventArgs.Empty);
+		var mainRoot = (NativeElement)page.Handler!.PlatformView!;
+		Microsoft.UI.Xaml.Controls.TextBox? newSetlist = null;
+		await WaitAsync(() =>
+		{
+			newSetlist = VisualTreeHelper.GetOpenPopupsForXamlRoot(mainRoot.XamlRoot).SelectMany(p => Descendants(p.Child))
+				.OfType<Microsoft.UI.Xaml.Controls.TextBox>().SingleOrDefault();
+			return newSetlist is { ActualWidth: > 0 };
+		});
+		Check(newSetlist!.Text == string.Empty && newSetlist.PlaceholderText == "New Setlist", "New Setlist prefilled its name");
+		await ChooseAsync(page, "Cancel");
+		await WaitAsync(() => !Busy(page));
 		var overview = page.FindByName<CatalogGrid>("SetlistHeader");
 		Check(overview.IsVisible && overview.Fields == (CatalogColumn.Songs | CatalogColumn.Date | CatalogColumn.Duration),
 			"Setlist overview did not show its date, song count and partial duration columns");
@@ -130,12 +188,51 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 			&& overview.ColumnDefinitions[0].Width.IsAbsolute, "Setlist overview did not fit the final Duration column");
 		SetlistRow setlist = session.GetSetlists().Single();
 		Check(setlist.DurationText == "6:16 (2/3 timed)", "Setlist duration did not identify partial timing");
+		var setlistJumps = page.FindByName<VerticalStackLayout>("SetlistJumpLetters");
+		await NativeSongBrowserSmoke.VerifyJumpBoundsAsync(page, page.FindByName<CollectionView>("SetlistList"),
+			setlistJumps.Children.OfType<Button>().Single());
 		await CaptureAsync(page, "setlist-columns-overview.png");
 		Call(page, "OpenSetlist", list);
 		var entryHeader = page.FindByName<CatalogGrid>("EntrySongHeader");
 		Check((entryHeader.Fields & (CatalogColumn.Key | CatalogColumn.Capo | CatalogColumn.Tags))
 			== (CatalogColumn.Key | CatalogColumn.Capo | CatalogColumn.Tags), "Setlist detail lost catalog columns");
 		await CaptureAsync(page, "setlist-columns-detail.png");
+		var nativeEntries = (Microsoft.UI.Xaml.Controls.ListViewBase)page.FindByName<CollectionView>("SetlistEntries").Handler!.PlatformView!;
+		nativeEntries.Focus(Microsoft.UI.Xaml.FocusState.Programmatic);
+		await NativeKeyboardSmoke.AltLeftAsync(page);
+		await WaitAsync(() => !page.FindByName<Grid>("SetlistDetail").IsVisible);
+		Call(page, "OpenSetlist", list);
+		Program.Trace("Alt+Left returned from focused setlist entries to the setlist overview");
+		var entriesView = page.FindByName<CollectionView>("SetlistEntries");
+		entriesView.SelectedItem = ((IEnumerable<SetlistEntryRow>)entriesView.ItemsSource).First();
+		await WaitAsync(() => page.FindByName<Grid>("PerformanceSurface").IsVisible && (bool)Field(page, "viewerReady")!);
+		var viewer = (Microsoft.UI.Xaml.Controls.WebView2)page.FindByName<WebView>("SongViewer").Handler!.PlatformView!;
+		var transpose = page.FindByName<TransposePicker>("QuickTranspose");
+		transpose.Offset = 9;
+		await WaitAsync(() => (bool)Field(page, "viewerReady")!);
+		var selector = page.FindByName<InstrumentSelector>("QuickInstrument");
+		var instrumentMenu = ((FluentIconSplitButton)selector.Content).MenuItems;
+		foreach ((Guid id, string name, int offset) in new[] { (electric, "Electric Guitar", 0), (acoustic, "Acoustic Guitar", 9) })
+		{
+			instrumentMenu.Single(choice => choice.Text == name).Invoke();
+			await WaitAsync(() => (bool)Field(page, "viewerReady")!);
+			Check(selector.SelectedId == id && transpose.Offset == offset, "Quick transpose leaked between instruments");
+		}
+		Click(page, "NextSongButton");
+		await WaitAsync(() => (bool)Field(page, "viewerReady")!);
+		Check(transpose.Offset == 0, "Quick transpose leaked to the next song");
+		Click(page, "PreviousSongButton");
+		await WaitAsync(() => (bool)Field(page, "viewerReady")!);
+		Check(transpose.Offset == 9, "Returning to the song lost its quick transpose");
+		Program.Trace("Quick transpose scopes and restores the song and instrument offsets");
+		await viewer.CoreWebView2.ExecuteScriptAsync("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',altKey:true,bubbles:true,cancelable:true}))");
+		await WaitAsync(() => !page.FindByName<Grid>("PerformanceSurface").IsVisible && page.FindByName<Grid>("SetlistDetail").IsVisible);
+		await WaitAsync(() => NativeKeyboardSmoke.HasBackTargetFocus(page));
+		Program.Trace("Focus after song Back: " + NativeKeyboardSmoke.DescribeFocus(page));
+		await NativeKeyboardSmoke.AltLeftAsync(page);
+		await WaitAsync(() => !page.FindByName<Grid>("SetlistDetail").IsVisible);
+		Call(page, "OpenSetlist", list);
+		Program.Trace("Song -> setlist -> overview used two Back gestures without manually refocusing");
 		string initial = await store.ReadDatabaseJsonAsync(location);
 		Click(page, "EditSetlistButton");
 		await WaitAsync(() => page.FindByName<FluentIconButton>("EditSetlistButton").Description == "Save");
@@ -177,6 +274,12 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 		Check(await store.ReadDatabaseJsonAsync(location) == saved, "Selection changed the unsaved setlist");
 		page.FindByName<CollectionView>("SongList").SelectedItems = [((IReadOnlyList<SongRow>)Field(page, "visibleSongs")!)[0]];
 		Click(page, "AddSelectedSongsButton");
+		await ChooseAsync(page, "Cancel");
+		await WaitAsync(() => !Busy(page));
+		Check((bool)Field(page, "selectingSongs")! && ((SetlistEdit)Field(page, "setlistEdit")!).Value.Entries.Count == 3,
+			"Cancel changed the setlist draft or left selection mode");
+		Click(page, "AddSelectedSongsButton");
+		await ChooseAsync(page, "Add Anyway");
 		await WaitAsync(() => !(bool)Field(page, "selectingSongs")! && !Busy(page));
 		Check(((SetlistEdit)Field(page, "setlistEdit")!).Value.Entries.Count == 4, "Add Songs did not update draft");
 		Check(await store.ReadDatabaseJsonAsync(location) == saved, "Add Songs wrote before Save");
@@ -219,9 +322,10 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 		await NativeSongMetadataSmoke.RunAsync(page, session);
 		await NativeSongMetadataSmoke.RunBulkTagsAsync(page, session);
 		await NativeImportReviewSmoke.RunAsync(page, session);
+		await NativeSongMetadataSmoke.RunNewSongAsync(page, session);
 		await NativeFileOpeningSmoke.RunAsync(page, session, app, store, location);
 		await NativeOutputEditorSmoke.RunAsync(window, session);
-		Program.Result("PASS: Wide and compact song columns, empty filtered columns, setlist overview/detail columns and partial durations; filtered/grouped/flat Select All and Unselect All, batched 721-song selection, narrow toolbar and setlist-addition selection; setlist Select Songs, compact toolbar, Tags column and selection Edit Tags union/add/remove/clear-all, cancel/no source changes and exclusion search; mixed import review failure categories/named errors/valid Apply; grouped/flat browser row preservation after actual text Save/Back and stale-search cancellation; legacy-source startup/recent books, file activation/opening, metadata directive review, view date sorting, output auto-scroll and production setlist Sort/Save, stable repeated entries, no writes before Save, editor Back, Keep Editing, staged song addition, song-selection cancel, Discard, unchanged Back and failed-save/retry all passed on a disposable book.");
+		Program.Result("PASS: Paired metadata import/export icons, New/Edit Song setlist Save/Cancel/Discard, New Song, directive export, Clean/Undo, Recent/opening and native filter clear; onscreen song and setlist jumps, filtered/tab-specific labels and group navigation; wide and compact song columns, empty filtered columns, setlist overview/detail columns and partial durations; filtered/grouped/flat Select All and Unselect All, batched 721-song selection, narrow toolbar and setlist-addition selection; setlist Select Songs, compact toolbar, Tags column and selection Edit Tags union/add/remove/clear-all, cancel/no source changes and exclusion search; mixed import review failure categories/named errors/valid Apply; grouped/flat browser row preservation after actual text Save/Back and stale-search cancellation; legacy-source startup/recent books, file activation/opening, metadata directive review, view date sorting, output auto-scroll and production setlist Sort/Save, stable repeated entries, no writes before Save, editor Back, Keep Editing, staged song addition, song-selection cancel, Discard, unchanged Back and failed-save/retry all passed on a disposable book.");
 	}
 
 	internal static object? Field(MainPage page, string name) => typeof(MainPage).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page);

@@ -21,6 +21,7 @@ public class CommentTests
 
 		Test("# ChordPro remark #", "ChordPro remark #", "# ");
 		Test("** Asterisk delimited **", "Asterisk delimited", "** ", " **");
+		Test("(word [D]word)", null);
 		Test("(Parenthesized)", "Parenthesized", "(", ")");
 		Test(" ( Check! ) ", "Check!", "( ", " )");
 

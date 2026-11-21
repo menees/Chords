@@ -35,7 +35,10 @@ public sealed class BookSearchIndexTests
 		SongFile recovery = new() { Id = Guid.NewGuid(), SongId = changed.Id, IsArchived = true, RecoveryVersion = new() };
 		index.RefreshSong(changed, [recovery]);
 		index.Search(string.Empty)[0].SongId.ShouldBe(changed.Id);
-		index.Search("artist:edited tag:edited recovery:true archivedfiles:true").Single().SongId.ShouldBe(changed.Id);
+		index.Search("artist:edited tag:edited recovery:true archivedfiles:false").Single().SongId.ShouldBe(changed.Id);
+		SongFile archived = new() { Id = Guid.NewGuid(), SongId = changed.Id, IsArchived = true };
+		index.RefreshSong(changed, [recovery, archived]);
+		index.Search("recovery:true archivedfiles:true").Single().SongId.ShouldBe(changed.Id);
 		index.Search("Zebra").ShouldBeEmpty();
 		index.Search("Middle").Single().Artists.ShouldBe(["Original artist"]);
 		index.Search("Uncommitted").ShouldBeEmpty();

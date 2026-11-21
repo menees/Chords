@@ -29,6 +29,8 @@ public sealed partial class WindowsSongTextEditor(WebView view) : ISongTextEdito
 
 	public event EventHandler? PreviewChanged;
 
+	internal event EventHandler<Uri>? OpenLinkRequested;
+
 	public async Task<string> GetPreviewTextAsync(CancellationToken cancellationToken = default)
 		=> JsonSerializer.Deserialize<string>(await this.ExecuteAsync("getPreviewText()", cancellationToken).ConfigureAwait(true))
 			?? throw new InvalidOperationException("The editor did not return its preview text.");
@@ -162,6 +164,12 @@ public sealed partial class WindowsSongTextEditor(WebView view) : ISongTextEdito
 			else if (message == "save")
 			{
 				this.SaveRequested?.Invoke(this, EventArgs.Empty);
+			}
+			else if (message.StartsWith("open-link:", StringComparison.Ordinal)
+				&& Uri.TryCreate(message["open-link:".Length..], UriKind.Absolute, out Uri? uri)
+				&& uri.Scheme is "http" or "https")
+			{
+				this.OpenLinkRequested?.Invoke(this, uri);
 			}
 			else if (message == "changed")
 			{

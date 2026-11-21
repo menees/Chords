@@ -108,7 +108,8 @@ public sealed partial class BookBackupPage : ContentPage
 				string preview = $"Restore settings for {this.session.Database.Name}?\n\n"
 					+ $"Display: {settings.Display.Theme}, {settings.Display.FontSize} pt, {settings.Display.NotationSystem}\n"
 					+ $"Metronome: {settings.Metronome.BeatsPerMinute} BPM, {settings.Metronome.BeatsPerMeasure}/{settings.Metronome.BeatUnit}\n"
-					+ $"Keyboard/pedal bindings: {settings.InputBindings.Count}\n\n"
+					+ $"Keyboard/pedal bindings: {settings.InputBindings.Count}\n"
+					+ $"Use Long ChordPro Directive Names: {settings.UseLongChordProDirectiveNames}\n\n"
 					+ "This replaces book defaults and bindings. Songs, setlists, song overrides and device preferences are kept.";
 				if (await this.DisplayAlertAsync("Restore Settings", preview, "Restore", "Cancel").ConfigureAwait(true))
 				{

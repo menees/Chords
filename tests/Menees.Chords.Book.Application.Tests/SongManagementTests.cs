@@ -51,6 +51,101 @@ public sealed class SongManagementTests
 	}
 
 	[TestMethod]
+	[DataRow(true)]
+	[DataRow(false)]
+	public async Task EditorAddsSetlistOccurrencesInTheSameSave(bool creating)
+	{
+		CancellationToken token = this.TestContext.CancellationToken;
+		var (session, store, location, device, songId) = await CreateAsync(token);
+		Guid first = await session.CreateSetlistAsync("First", device, token);
+		Guid second = await session.CreateSetlistAsync("Second", device, token);
+		Guid originalEntry = await session.AddSongToSetlistAsync(first, songId, device, token);
+		SongEditDocument original = await session.GetSongEditAsync(songId, token);
+		SongEditMetadata metadata = new("Saved title", [], [])
+		{
+			AddToSetlists = [first, second, first],
+		};
+		const string Text = "[D]Saved content";
+		if (creating)
+		{
+			songId = await session.CreateSongAsync(metadata, Text, device, token);
+		}
+		else
+		{
+			await session.SaveSongEditAsync(original, metadata, Text, device, token);
+		}
+
+		await session.ActivateAsync(store, location, token);
+		Setlist firstList = session.Database!.Setlists.Single(list => list.Id == first);
+		firstList.Entries.Count.ShouldBe(2);
+		firstList.Entries[0].Id.ShouldBe(originalEntry);
+		firstList.Entries[1].SongId.ShouldBe(songId);
+		session.Database.Setlists.Single(list => list.Id == second).Entries.Single().SongId.ShouldBe(songId);
+		(await session.GetSongEditAsync(songId, token)).Text.ShouldBe(Text);
+	}
+
+	[TestMethod]
+	[DataRow(true, true)]
+	[DataRow(false, true)]
+	[DataRow(true, false)]
+	[DataRow(false, false)]
+	public async Task MissingOrArchivedEditorSetlistRollsBackWholeSave(bool creating, bool missing)
+	{
+		CancellationToken token = this.TestContext.CancellationToken;
+		var (session, store, location, device, songId) = await CreateAsync(token);
+		Guid valid = await session.CreateSetlistAsync("Valid", device, token);
+		Guid target = await session.CreateSetlistAsync("Target", device, token);
+		if (!missing)
+		{
+			await session.SetSetlistArchivedAsync(target, true, device, token);
+		}
+
+		string before = await store.ReadDatabaseJsonAsync(location, token);
+		SongEditDocument original = await session.GetSongEditAsync(songId, token);
+		SongEditMetadata metadata = new("Must not save", [], [])
+		{
+			AddToSetlists = [valid, missing ? Guid.NewGuid() : target],
+		};
+		await Should.ThrowAsync<InvalidOperationException>(async () =>
+		{
+			if (creating)
+			{
+				await session.CreateSongAsync(metadata, "[D]Changed", device, token);
+			}
+			else
+			{
+				await session.SaveSongEditAsync(original, metadata, "[D]Changed", device, token);
+			}
+		});
+
+		(await store.ReadDatabaseJsonAsync(location, token)).ShouldBe(before);
+		(await session.GetSongEditAsync(songId, token)).Text.ShouldBe(original.Text);
+		session.Database!.Songs.Count.ShouldBe(1);
+		session.Database.Setlists.ShouldAllBe(setlist => setlist.Entries.Count == 0);
+	}
+
+	[TestMethod]
+	public async Task NewSongUsesSourceDirectivesWhenCatalogFieldsAreBlank()
+	{
+		const string Text = "{t: Pasted chart}\r\n{artist: Test artist}\r\n{key: Bb}\r\n{meta: bpm 64}\r\n{capo: 2}\r\n{tag: Practice}\r\n[Bb]Words";
+		CancellationToken token = this.TestContext.CancellationToken;
+		var (session, _, _, device, _) = await CreateAsync(token);
+
+		Guid id = await session.CreateSongAsync(new SongEditMetadata(" ", [], []), Text, device, token);
+
+		SongCatalogItem saved = session.Search("Pasted chart").Single();
+		saved.Id.ShouldBe(id);
+		saved.Artist.ShouldBe("Test artist");
+		saved.Key.ShouldBe("B♭");
+		saved.Tempo.ShouldBe("64");
+		saved.Capo.ShouldBe("2");
+		saved.Tags.ShouldBe("Practice");
+		SongEditDocument editable = await session.GetSongEditAsync(id, token);
+		editable.Metadata["tempo"].ShouldBe(["64"]);
+		editable.Text.ShouldBe(Text);
+	}
+
+	[TestMethod]
 	public async Task BulkTagsUseUnionAndReplaceDistinctSongsIncrementallyWithoutSourceChanges()
 	{
 		var token = this.TestContext.CancellationToken;

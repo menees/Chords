@@ -167,9 +167,9 @@ public sealed partial class LineContext
 			Group group;
 			if (tryComment && (group = match.Groups["parencomment"]).Success)
 			{
-				if (ChordSegment.TryParseParenthesized(group.Value) is not null)
+				if (ChordSegment.TryParseParenthesized(group.Value) is not null || ChordProLyricLine.HasBracketedChord(group.Value))
 				{
-					// A parenthesized chord is musical content rather than an end-of-line comment.
+					// Keep musical content in the line so the formatter and transposer receive its chords.
 					break;
 				}
 

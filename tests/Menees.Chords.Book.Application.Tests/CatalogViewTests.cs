@@ -1,5 +1,6 @@
 #region Using Directives
 
+using System.Diagnostics;
 using System.Threading.Tasks;
 using Menees.Chords.Db;
 
@@ -94,6 +95,95 @@ public sealed class CatalogViewTests
 	}
 
 	[TestMethod]
+	public async Task BooleanSearchUsesPrecedenceAndPreservesFieldMatching()
+	{
+		Song artist = new() { Id = Guid.NewGuid(), Title = "First", Artists = ["Eagles"] };
+		Song acoustic = new() { Id = Guid.NewGuid(), Title = "Second", Artists = ["Fleetwood Mac"] };
+		Song live = new() { Id = Guid.NewGuid(), Title = "Third", Artists = ["Fleetwood Mac"], Tags = ["Live"] };
+		Song literal = new() { Id = Guid.NewGuid(), Title = "Rock AND Roll (Encore)" };
+		BookApplicationSession session = await this.CreateSearchSessionAsync([artist, acoustic, live, literal]);
+
+		session.Search("""artist:Eagles OR artist:"Fleetwood Mac" AND NOT tag:Live""")
+			.Select(hit => hit.Id).ShouldBe([artist.Id, acoustic.Id]);
+		session.Search("""(artist:Eagles OR artist:"Fleetwood Mac") tag:Live""").Single().Id.ShouldBe(live.Id);
+		session.Search("NOT (artist:Eagles OR tag:Live)").Select(hit => hit.Id).ShouldBe([literal.Id, acoustic.Id]);
+		session.Search("NOT NOT tag:Live").Single().Id.ShouldBe(live.Id);
+		session.Search("title:First OR NOT artist:Fleetwood").Select(hit => hit.Id).ShouldBe([artist.Id, literal.Id]);
+		session.Search("title:First title:Third OR title:Rock").Single().Id.ShouldBe(literal.Id);
+		session.Search("""tag:!Live AND ("AND" OR title:"(Encore)")""").Single().Id.ShouldBe(literal.Id);
+		session.Search(@"title:Rock AND \(Encore\)").Single().Id.ShouldBe(literal.Id);
+	}
+
+	[TestMethod]
+	[DataRow("tag:Live OR")]
+	[DataRow("(tag:Live AND artist:Eagles")]
+	[DataRow("tag:Live AND )")]
+	[DataRow("NOT ()")]
+	[DataRow("NOT tag:")]
+	public async Task BooleanSearchRejectsIncompleteExpressions(string query)
+	{
+		BookApplicationSession session = await this.CreateSearchSessionAsync([]);
+		Should.Throw<FormatException>(() => session.Search(query));
+	}
+
+	[TestMethod]
+	public async Task BooleanSearchBoundsNestedGroupsAndMeetsTheLargeBookBudget()
+	{
+		const int SongCount = 10_000;
+		Song[] songs = [.. Enumerable.Range(0, SongCount).Select(index => new Song { Id = Guid.NewGuid(), Title = $"Song {index:D5}" })];
+		songs[^1].Tags = ["Showcase"];
+		BookApplicationSession session = await this.CreateSearchSessionAsync(songs);
+		const string Query = "(tag:Show* OR tag:Encore) AND NOT tag:Live";
+		session.Search(Query).Single().Id.ShouldBe(songs[^1].Id);
+
+		long started = Stopwatch.GetTimestamp();
+		IReadOnlyList<SongCatalogItem> matches = session.Search(Query);
+		Stopwatch.GetElapsedTime(started).ShouldBeLessThan(TimeSpan.FromMilliseconds(100));
+		matches.Single().Id.ShouldBe(songs[^1].Id);
+
+		string deeplyNestedQuery = new string('(', 100) + Query + new string(')', 100);
+		Should.Throw<FormatException>(() => session.Search(deeplyNestedQuery));
+	}
+
+	[TestMethod]
+	public async Task BooleanSavedSearchRoundTripsAndLegacyLiteralsKeepTheirMeaning()
+	{
+		var token = this.TestContext.CancellationToken;
+		Guid device = Guid.NewGuid();
+		InMemoryBookStore store = new();
+		BookLocation location = await store.CreateBookAsync("Boolean views", device, token);
+		BookApplicationSession session = new();
+		await session.ActivateAsync(store, location, token);
+		Guid literal = await session.CreateSongAsync("Rock OR Roll (Encore)", [], [], "[C]Encore", device, token);
+		Guid song = await session.CreateSongAsync("Roll", [], [], "[C]Roll", device, token);
+		const string Legacy = "Rock OR Roll (Encore)";
+		string original = await store.ReadDatabaseJsonAsync(location, token);
+		ChordDatabase database = DatabaseJson.Deserialize(original);
+		Guid legacyId = Guid.NewGuid();
+		database.CustomTabs.Add(new() { Id = legacyId, Name = "Legacy", Filter = new() { Operator = "search", Value = Legacy } });
+		await store.CommitMetadataAsync(location, original, database, token);
+		await session.ReloadAsync(token);
+		await session.SaveCustomTabAsync(legacyId, "Renamed legacy", Legacy, "artist", device, token);
+		const string Query = "(title:Roll OR title:Encore) AND NOT title:Rock";
+		Guid booleanId = await session.SaveCustomTabAsync(null, "Boolean", Query, null, device, token);
+		await session.ReloadAsync(token);
+
+		CustomTabCatalogItem legacy = session.GetCustomTabs().Single(tab => tab.Id == legacyId);
+		legacy.UseLegacySearchSyntax.ShouldBeTrue();
+		legacy.Search.ShouldBe(Legacy);
+		session.Search(legacy.Search, includeArchived: false, legacy.UseLegacySearchSyntax).Single().Id.ShouldBe(literal);
+		CustomTabCatalogItem boolean = session.GetCustomTabs().Single(tab => tab.Id == booleanId);
+		boolean.IsSupported.ShouldBeTrue();
+		boolean.UseLegacySearchSyntax.ShouldBeFalse();
+		boolean.Search.ShouldBe(Query);
+		session.Search(boolean.Search).Single().Id.ShouldBe(song);
+
+		string before = await store.ReadDatabaseJsonAsync(location, token);
+		await Should.ThrowAsync<FormatException>(() => session.SaveCustomTabAsync(booleanId, "Boolean", "title:Roll OR", null, device, token));
+		(await store.ReadDatabaseJsonAsync(location, token)).ShouldBe(before);
+	}
+
+	[TestMethod]
 	[DataRow("filter")]
 	[DataRow("sort")]
 	[DataRow("group")]
@@ -166,5 +256,25 @@ public sealed class CatalogViewTests
 		session.Database.Tombstones.Single().EntityId.ShouldBe(view);
 		DatabaseValidation.Validate(session.Database).ShouldBeEmpty();
 	}
+
+	#endregion
+
+	#region Private Methods
+
+	private async Task<BookApplicationSession> CreateSearchSessionAsync(IEnumerable<Song> songs)
+	{
+		var token = this.TestContext.CancellationToken;
+		Guid device = Guid.NewGuid();
+		InMemoryBookStore store = new();
+		BookLocation location = await store.CreateBookAsync("Search results", device, token);
+		string original = await store.ReadDatabaseJsonAsync(location, token);
+		ChordDatabase database = DatabaseJson.Deserialize(original);
+		database.Songs = [.. songs];
+		await store.CommitMetadataAsync(location, original, database, token);
+		BookApplicationSession session = new();
+		await session.ActivateAsync(store, location, token);
+		return session;
+	}
+
 	#endregion
 }

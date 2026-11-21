@@ -10,6 +10,7 @@
 	const blocks = [];
 	collectBlocks(sheet, []);
 	let scheduled = false;
+	let forceLayout = false;
 	let previousWidth = 0;
 	let previousHeight = 0;
 	let renderedPages = [];
@@ -160,6 +161,13 @@
 			}
 		}
 
+		for (const block of blocks) {
+			if (block.node.classList.contains("tablature-block")) {
+				block.node.classList.remove("oversize-tablature");
+				block.node.style.removeProperty("max-block-size");
+			}
+		}
+
 		for (const unit of createUnits()) {
 			const breakType = unit.map(getBreakType).find(type => type);
 			if (breakType) {
@@ -177,6 +185,10 @@
 
 			for (const block of unit) {
 				appendBlock(column, block);
+				if (block.node.classList.contains("tablature-block") && block.node.getBoundingClientRect().height > maxHeight) {
+					block.node.style.maxBlockSize = `${maxHeight}px`;
+					block.node.classList.add("oversize-tablature");
+				}
 			}
 
 			if (columnBlocks.length > 0 && column.getBoundingClientRect().height > maxHeight) {
@@ -273,9 +285,14 @@
 	}
 
 	function schedule(force = false) {
+		forceLayout ||= force;
 		if (!scheduled) {
 			scheduled = true;
-			requestAnimationFrame(() => layout(force));
+			requestAnimationFrame(() => {
+				const requestedForce = forceLayout;
+				forceLayout = false;
+				layout(requestedForce);
+			});
 		}
 	}
 

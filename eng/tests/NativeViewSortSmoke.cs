@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using static SetlistSmoke.SmokeMauiApp;
 using NativeButton = Microsoft.UI.Xaml.Controls.Button;
@@ -41,7 +42,18 @@ internal static class NativeViewSortSmoke
 			await pending;
 			Check(!page.FindByName<CollectionView>("SongList").IsGrouped, "Date sort must be chronological across the Songs view");
 			Check(Visible(page).SequenceEqual(new[] { zulu.Id, alpha.Id }), "Modified descending order incorrect");
-			Check(!page.FindByName<Microsoft.Maui.Controls.ScrollView>("SongJumps").IsVisible, "Chronological view retained alphabetic jumps");
+			var jumps = page.FindByName<Microsoft.Maui.Controls.ScrollView>("SongJumps");
+			var letters = page.FindByName<VerticalStackLayout>("JumpLetters").Children.OfType<Microsoft.Maui.Controls.Button>().Where(button => button.IsVisible);
+			Check(!jumps.IsVisible && !letters.Any(), "Chronological view displayed title jumps");
+			session.SaveViewSort("Songs", new("tempo", false));
+			Call(page, "ApplyFilter", "");
+			Check(!jumps.IsVisible && !letters.Any(), "Numeric sort displayed title jumps");
+			session.SaveViewSort("Songs", new("title", true));
+			Call(page, "ApplyFilter", "");
+			Check(jumps.IsVisible && letters.Select(button => button.Text).SequenceEqual(new[] { "A", "Z" }),
+				"Flat title sort lost title jumps");
+			session.SaveViewSort("Songs", new("modified", true));
+			Call(page, "ApplyFilter", "");
 			Check(session.GetViewSort("Artists") is null, "Songs sorting leaked to Artists");
 			using (BookSession reopened = new(app, session.DeviceId))
 			{
@@ -61,6 +73,11 @@ internal static class NativeViewSortSmoke
 
 			page.FindByName<SearchBar>("SongSearch").Text = "Zulu";
 			Check(Visible(page).SequenceEqual(new[] { zulu.Id }), "Sorting lost search filtering");
+			page.FindByName<SearchBar>("SongSearch").Text = "(title:Alpha OR title:Zulu) AND NOT title:Alpha";
+			Check(Visible(page).SequenceEqual(new[] { zulu.Id }), "The live browser did not apply the Boolean filter");
+			page.FindByName<SearchBar>("SongSearch").Text = "(title:Alpha OR";
+			Check(Visible(page).SequenceEqual(new[] { zulu.Id }) && page.FindByName<Label>("Status").Text.Contains("parentheses"),
+				"The live browser did not retain results and show feedback for an incomplete query");
 			page.FindByName<SearchBar>("SongSearch").Text = "";
 			Call(page, "ShowManagementTab", false, false);
 			Check(Visible(page).SequenceEqual(new[] { zulu.Id, alpha.Id }), "Sort lost on view return");
@@ -86,6 +103,26 @@ internal static class NativeViewSortSmoke
 			await pending;
 			Check(session.GetViewSort("Songs") is null && page.FindByName<CollectionView>("SongList").IsGrouped, "Default did not restore A-Z view");
 			await CaptureAsync(page, "view-sort-default.png");
+
+			await VerifySearchHelpAsync(page);
+
+			Guid tabId = await session.SaveCustomTabAsync(new(null, "Saved test view", "title:Zulu OR title:Alpha", "artist", "title", true));
+			try
+			{
+				session.SaveViewSort(tabId.ToString("D"), new("title", false));
+				Call(page, "RefreshCustomTabs", tabId);
+				Check(page.FindByName<CollectionView>("SongList").IsGrouped && Visible(page).SequenceEqual(new[] { zulu.Id, alpha.Id }),
+					"Saved tab did not use the grouping and order from Edit Tab");
+				Check(page.FindByName<SearchBar>("SongSearch").Text == "title:Zulu OR title:Alpha",
+					"Saved tab did not restore the Boolean filter");
+			}
+			finally
+			{
+				Call(page, "ShowManagementTab", false, false);
+				await app.DeleteCustomTabAsync(tabId, session.DeviceId);
+				Call(page, "RefreshCustomTabs", (object?)null);
+				Preferences.Default.Remove("ChordBook.ViewSort." + bookId.ToString("D") + "." + tabId.ToString("D"));
+			}
 		}
 		finally
 		{
@@ -97,8 +134,40 @@ internal static class NativeViewSortSmoke
 		Program.Trace("Native view dates, per-view persistence, cancel/default, history reload and unchanged catalog passed");
 	}
 
+	internal static async Task VerifySearchHelpAsync(Microsoft.Maui.Controls.Page page)
+	{
+		var searchHelp = typeof(MainPage).Assembly.GetType("Menees.Chords.Book.Maui.Platforms.Windows.WindowsSearchHelpDialog")!;
+		Task pending = (Task)searchHelp.GetMethod("ShowAsync")!.Invoke(null, [page, CancellationToken.None])!;
+		ContentDialog dialog = await FindDialogAsync(page);
+		var help = (Microsoft.UI.Xaml.Controls.ScrollViewer)dialog.Content;
+		var sections = (StackPanel)help.Content;
+		var link = sections.Children.OfType<HyperlinkButton>().Single();
+		Check(dialog.Title as string == "Search Help" && sections.Children.Count == 7
+			&& link.NavigateUri.Host == "lucene.apache.org", "Search Help did not show topic sections and the Lucene link");
+		ScrollBar? scrollbar = null;
+		await WaitAsync(() =>
+		{
+			scrollbar = Descendants(help).OfType<ScrollBar>().FirstOrDefault(bar => bar.Orientation == Orientation.Vertical);
+			return help.ScrollableHeight > 0 && scrollbar is { ActualWidth: > 0 };
+		});
+		double contentRight = sections.TransformToVisual(help).TransformPoint(new(sections.ActualWidth, 0)).X;
+		double scrollbarLeft = scrollbar!.TransformToVisual(help).TransformPoint(new(0, 0)).X;
+		double gutter = scrollbarLeft - contentRight;
+		Check(gutter >= 8, $"Search Help leaves only {gutter:F1} DIP before the scrollbar track");
+		await CaptureAsync(dialog, "search-help-dialog.png");
+
+		help.ChangeView(null, help.ScrollableHeight, null, disableAnimation: true);
+		await WaitAsync(() => help.VerticalOffset >= help.ScrollableHeight - 1);
+		double linkBottom = link.TransformToVisual(help).TransformPoint(new(0, link.ActualHeight)).Y;
+		Check(linkBottom <= help.ViewportHeight + 1, "The Lucene guide link is not visible at the bottom of Search Help");
+		await CaptureAsync(dialog, "search-help-dialog-bottom.png");
+		Invoke(dialog, "Close");
+		await pending;
+		Program.Trace($"Search Help reserved {gutter:F1} DIP before the scrollbar track and scrolled to the guide link");
+	}
+
 	private static IEnumerable<Guid> Visible(MainPage page) => ((IReadOnlyList<SongRow>)Field(page, "visibleSongs")!).Select(song => song.Id);
-	private static async Task<ContentDialog> FindDialogAsync(MainPage page)
+	private static async Task<ContentDialog> FindDialogAsync(Microsoft.Maui.Controls.Page page)
 	{
 		var root = (FrameworkElement)page.Handler!.PlatformView!;
 		ContentDialog? dialog = null;

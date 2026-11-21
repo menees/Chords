@@ -6,15 +6,14 @@
     <Grid Padding="8" RowSpacing="8" RowDefinitions="Auto,Auto,*,Auto">
         <local:ScreenHeader BackRequested="HandleCancel">
             <Label x:Name="heading" Text="Edit Song" FontSize="22" VerticalOptions="Center" />
-            <local:FluentIconButton Icon="Save" Description="Save and Return (Ctrl+S)" Clicked="HandleSave" Margin="8,0,0,0" />
+            <local:FluentIconButton x:Name="saveButton" Icon="Save" Description="Save and Return (Ctrl+S)" Clicked="HandleSave" Margin="8,0,0,0" />
+            <local:FluentIconButton x:Name="addToSetlistButton" Icon="LayerDiagonalAdd" Description="Add to Setlist…" Clicked="HandleAddToSetlist" />
             <local:FluentIconButton x:Name="songDetails" Icon="Info" Description="Song Details" Clicked="HandleSongDetails" Margin="8,0,0,0" />
-            <HorizontalStackLayout x:Name="newSongActions" IsVisible="False">
-                <local:FluentIconButton Icon="PreviewLink" Description="Preview Metadata" Clicked="HandlePreviewMetadata" Margin="8,0,0,0" />
-            </HorizontalStackLayout>
         </local:ScreenHeader>
         <VerticalStackLayout Grid.Row="1" Spacing="4">
             <local:SongMetadataEditor x:Name="metadataEditor" />
             <Label x:Name="editingHint" />
+            <Label x:Name="pendingSetlists" IsVisible="False" />
         </VerticalStackLayout>
         <Grid x:Name="editorArea" Grid.Row="2" ColumnDefinitions="*,*" ColumnSpacing="8" RowDefinitions="Auto,*" RowSpacing="4">
             <FlexLayout x:Name="editorToolbar" Grid.ColumnSpan="2" Wrap="Wrap" AlignItems="Center" IsEnabled="False">
@@ -22,9 +21,13 @@
                 <local:FluentIconButton Icon="ArrowUndo" Description="Undo (Ctrl+Z)" Clicked="HandleUndo" />
                 <local:FluentIconButton Icon="ArrowRedo" Description="Redo (Ctrl+Y or Ctrl+Shift+Z)" Clicked="HandleRedo" />
                 <local:FluentIconButton x:Name="revertButton" Icon="ArrowReset" Description="Revert Text" Margin="8,0,8,0" Clicked="HandleRevert" />
-                <local:FluentIconSplitButton x:Name="convertButton" Icon="BracesVariable" Description="Convert To ChordPro" Clicked="HandleConvertChordPro" Margin="0,0,8,0" />
-                <local:FluentIconToggle x:Name="showPreview" Icon="PreviewLink" Description="Preview current section" CheckedChanged="HandlePreviewChanged" />
-                <local:FluentIconButton Icon="ArrowImport" Description="Import Metadata as Directives…" Clicked="HandleImportMetadata" Margin="8,0,0,0" />
+                <local:FluentIconSplitButton x:Name="convertButton" Icon="BracesVariable" Description="Convert To ChordPro" Clicked="HandleConvertChordPro" />
+                <BoxView WidthRequest="8" HeightRequest="0" Color="Transparent" InputTransparent="True" FlexLayout.Shrink="0" />
+                <local:FluentIconButton x:Name="cleanButton" Icon="Broom" Description="Clean" Clicked="HandleClean" />
+                <local:FluentIconButton x:Name="importMetadataButton" Icon="ArrowUpload" Description="Read Song Details from Text" Clicked="HandleImportMetadata" Margin="8,0,0,0" />
+                <local:FluentIconButton x:Name="exportMetadataButton" Icon="ArrowDownload" Description="Write Song Details to Text…" Clicked="HandleExportMetadata" />
+                <local:FluentIconToggle x:Name="showPreview" Icon="ReadingList" Description="Preview current section" CheckedChanged="HandlePreviewChanged" Margin="8,0,0,0" />
+                <local:FluentIconButton x:Name="copyLyricsButton" Icon="Copy" Description="Copy Lyrics" Clicked="HandleCopyLyrics" Margin="8,0,0,0" />
             </FlexLayout>
             <WebView Grid.Row="1" x:Name="text" Grid.ColumnSpan="2" />
             <WebView Grid.Row="1" x:Name="preview" Grid.Column="1" IsVisible="False" />

@@ -21,11 +21,15 @@ public partial class MainPage
 	private CustomTabCatalogItem? CurrentCustomTab => this.ManagementTabs.SelectedIndex >= FirstCustomTabIndex
 		? this.customTabs.ElementAtOrDefault(this.ManagementTabs.SelectedIndex - FirstCustomTabIndex) : null;
 
-	private string CurrentViewKey => this.CurrentCustomTab is CustomTabCatalogItem tab ? tab.Id.ToString("D")
-		: this.ManagementTabs.SelectedIndex == RecentTabIndex ? "Recent" : this.ManagementTabs.SelectedIndex == ArtistsTabIndex ? "Artists" : "Songs";
+	private string CurrentViewKey => this.ManagementTabs.SelectedIndex == RecentTabIndex ? "Recent"
+		: this.ManagementTabs.SelectedIndex == ArtistsTabIndex ? "Artists" : "Songs";
 
-	private SongViewSort? CurrentViewSort => this.session.Database is null ? null : this.session.GetViewSort(this.CurrentViewKey)
-		?? (this.CurrentCustomTab is { IsSupported: true } tab ? new(tab.SortBy, tab.SortDescending) : null);
+	private SongViewSort? CurrentViewSort => this.CurrentCustomTab switch
+	{
+		{ IsSupported: true } tab => new(tab.SortBy, tab.SortDescending),
+		null when this.session.Database is not null => this.session.GetViewSort(this.CurrentViewKey),
+		_ => null,
+	};
 
 	private string? SongGrouping => this.ManagementTabs.SelectedIndex == ArtistsTabIndex ? "artist"
 		: this.CurrentCustomTab is CustomTabCatalogItem tab ? tab.GroupBy
@@ -60,7 +64,7 @@ public partial class MainPage
 		{
 			CustomTabCatalogItem? current = this.CurrentCustomTab;
 			string[] choices = current is null ? ["Sort View…", "New Tab…", "Search Help"]
-				: current.IsSupported ? ["Sort View…", "New Tab…", "Edit Tab…", "Delete This Tab", "Search Help"]
+				: current.IsSupported ? ["New Tab…", "Edit Tab…", "Delete This Tab", "Search Help"]
 				: ["New Tab…", "Delete This Tab", "Search Help"];
 			string? action = await this.DisplayActionSheetAsync("Song Views", "Cancel", null, choices).ConfigureAwait(true);
 			if (action == "Sort View…")
@@ -69,17 +73,7 @@ public partial class MainPage
 			}
 			else if (action == "Search Help")
 			{
-				const string Help = "Combine words or quoted phrases with fields, for example:\nartist:\"Joni Mitchell\" key:c genre:folk\n\n"
-						+ "Fields: title, artist, tag, key, genre, album, time (exact time signature), capo, duration (seconds or m:ss).\n\n"
-						+ "Exclude a field value with !, for example tag:!LyricOnly. Songs without that field also match.\n"
-						+ "Wildcards: * matches any number of characters; ? matches one. Match a whole field value: tag:Christ* or artist:\"*Jones\".\n"
-						+ "tag:* finds songs with a tag; tag:!* finds songs without tags. Plain text keeps substring matching.\n"
-						+ "Use backslash for literal special characters: tag:\\!Important, tag:\\*, tag:what\\?, \\\\ for a backslash, \\\" for a quote.\n"
-						+ "Double quotes group spaces; wildcards still work inside quotes. Square brackets are literal.\n\n"
-						+ "Genre comes from source metadata such as {meta: genre Folk}; it is separate from tags.\n\n"
-						+ "Use true or false with: archived, display, metronome, multiple, recovery, archivedfiles.\n"
-						+ "Enable Show Archived to include archived songs. All terms must match. Save a search as a tab from Views.";
-				await this.DisplayAlertAsync("Search", Help, "Close").ConfigureAwait(true);
+				await WindowsSearchHelpDialog.ShowAsync(this).ConfigureAwait(true);
 			}
 			else if (action == "Delete This Tab" && current is not null)
 			{
@@ -104,7 +98,6 @@ public partial class MainPage
 				}).ConfigureAwait(true);
 				if (id is Guid selectedId && saved is not null)
 				{
-					this.session.SaveViewSort(selectedId.ToString("D"), new());
 					this.RefreshCustomTabs(selectedId);
 					this.SongSearch.Text = saved.Search;
 					this.ApplyFilter(saved.Search);

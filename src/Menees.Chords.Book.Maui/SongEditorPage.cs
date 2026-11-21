@@ -4,6 +4,7 @@ using System.Text;
 using Menees.Chords.Book.Application;
 using Menees.Chords.Book.Maui.Platforms.Windows;
 using Menees.Chords.Db;
+using Menees.Chords.Parsers;
 
 #endregion
 
@@ -20,6 +21,7 @@ public sealed partial class SongEditorPage : ContentPage
 	private readonly IDispatcherTimer previewTimer;
 	private readonly CancellationTokenSource lifetime = new();
 	private readonly TaskCompletionSource<bool> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+	private readonly Dictionary<Guid, string> selectedSetlists = [];
 	private bool selectorsLoaded;
 	private bool saving;
 	private bool loading;
@@ -38,8 +40,9 @@ public sealed partial class SongEditorPage : ContentPage
 	{
 		this.Title = "New Song";
 		this.heading.Text = this.Title;
-		this.newSongActions.IsVisible = true;
-		this.editingHint.Text = "Paste or type a song. Save creates a UTF-8 sheet; catalog fields do not rewrite your source.";
+		this.saveButton.SetIcon("Save", "Save and Open Song (Ctrl+S)");
+		this.editingHint.Text = "Paste or type a song. Enter a title or include a title directive.";
+		this.editingHint.IsVisible = true;
 	}
 
 	public SongEditorPage(SongEditDocument original, BookSession session)
@@ -65,6 +68,7 @@ public sealed partial class SongEditorPage : ContentPage
 		this.editingHint.IsVisible = original.Text is null;
 		this.editor = new WindowsSongTextEditor(this.text);
 		this.editor.SaveRequested += this.HandleSave;
+		this.editor.OpenLinkRequested += this.HandleOpenLink;
 		this.saveShortcut = new(this, () => this.HandleSave(this, EventArgs.Empty));
 		this.editor.PreviewChanged += (_, _) => this.QueuePreview();
 		this.previewTimer = this.Dispatcher.CreateTimer();
@@ -231,24 +235,60 @@ public sealed partial class SongEditorPage : ContentPage
 	private async void HandleConvertChordsOverText(object? sender, EventArgs e)
 		=> await this.ConvertTextAsync(SourceFormat.ChordOverText).ConfigureAwait(true);
 
-	private async Task ConvertTextAsync(SourceFormat target)
-		=> await this.RunOperationAsync(async () =>
+	private async void HandleClean(object? sender, EventArgs e)
+		=> await this.TransformTextAsync(source => new Cleaner(source).CleanText).ConfigureAwait(true);
+
+	private Task ConvertTextAsync(SourceFormat target)
+	{
+		bool longNames = this.session.Database!.BookSettings.UseLongChordProDirectiveNames;
+		return this.TransformTextAsync(source => SongTextConversion.Convert(source, target, longNames, this.lifetime.Token));
+	}
+
+	private Task TransformTextAsync(Func<string, string> transform)
+		=> this.RunOperationAsync(async () =>
 		{
 			string source = await this.editor.GetTextAsync(this.lifetime.Token).ConfigureAwait(true);
-			string converted = await Task.Run(() => SongTextConversion.Convert(source, target, this.lifetime.Token), this.lifetime.Token)
-				.ConfigureAwait(true);
+			string updated = await Task.Run(() => transform(source), this.lifetime.Token).ConfigureAwait(true);
 			if (source != await this.editor.GetTextAsync(this.lifetime.Token).ConfigureAwait(true))
 			{
-				throw new InvalidOperationException("The editor text changed during conversion. Convert the current buffer again.");
+				throw new InvalidOperationException("The editor text changed. Run the command again for the current text.");
 			}
 
-			if (converted != source)
+			if (updated != source)
 			{
-				await this.editor.ReplaceTextAsync(converted, this.lifetime.Token).ConfigureAwait(true);
+				await this.editor.ReplaceTextAsync(updated, this.lifetime.Token).ConfigureAwait(true);
 			}
+		});
 
-			this.status.Text = "Converted the buffer. Undo is available; Save commits the text.";
+	private async void HandleCopyLyrics(object? sender, EventArgs e)
+		=> await this.RunOperationAsync(async () =>
+		{
+			CancellationToken token = this.lifetime.Token;
+			string source = await this.editor.GetTextAsync(token).ConfigureAwait(true);
+			string? title = this.metadataEditor.TitleEntry.Text;
+			string artists = string.Join(", ", this.metadataEditor.Artists);
+			string lyrics = await Task.Run(() => SongTextConversion.ExtractLyrics(source, title, artists, token), token).ConfigureAwait(true);
+			if (lyrics.Length == 0)
+			{
+				this.status.Text = "There are no lyrics to copy.";
+			}
+			else
+			{
+				await Clipboard.Default.SetTextAsync(lyrics).ConfigureAwait(true);
+				this.status.Text = "Lyrics copied.";
+			}
 		}).ConfigureAwait(true);
+
+	private async void HandleOpenLink(object? sender, Uri uri)
+		=> await this.RunOperationAsync(
+			async () =>
+			{
+				if (!await Launcher.Default.TryOpenAsync(uri).ConfigureAwait(true))
+				{
+					this.status.Text = "The link could not be opened.";
+				}
+			},
+			disablePage: false).ConfigureAwait(true);
 
 	private async void HandleFind(object? sender, EventArgs e)
 		=> await this.RunOperationAsync(() => this.editor.FindAsync(false, this.lifetime.Token), disablePage: false).ConfigureAwait(true);
@@ -265,23 +305,23 @@ public sealed partial class SongEditorPage : ContentPage
 			requireEditor: false,
 			disablePage: false).ConfigureAwait(true);
 
-	private async void HandlePreviewMetadata(object? sender, EventArgs e)
+	private async void HandleImportMetadata(object? sender, EventArgs e)
 		=> await this.RunOperationAsync(async () =>
 		{
 			string source = await this.editor.GetTextAsync(this.lifetime.Token).ConfigureAwait(true);
-			SongFileAnalysis analysis = await Task.Run(() => SongFileAnalyzer.Analyze(Encoding.UTF8.GetBytes(source), "New Song.txt"))
-				.ConfigureAwait(true);
+			SongFileAnalysis analysis = await Task.Run(
+				() => SongFileAnalyzer.Analyze(Encoding.UTF8.GetBytes(source), "Song.txt"), this.lifetime.Token).ConfigureAwait(true);
 			if (analysis.MediaKind != MediaKind.Text || analysis.SourceFormat == SourceFormat.OpenSongXml)
 			{
-				this.status.Text = "Import PDF and OpenSong files instead. New Song supports ChordPro, chord-over-text, and mixed text.";
+				throw new InvalidOperationException("Import requires ChordPro, chord-over-text, or mixed song text.");
 			}
-			else
+
+			if (source != await this.editor.GetTextAsync(this.lifetime.Token).ConfigureAwait(true))
 			{
-				bool hasTitle = analysis.Metadata.ContainsKey("title") || analysis.Metadata.ContainsKey("t");
-				this.metadataEditor.FillBlankTitleAndArtists(hasTitle ? analysis.Title : null, analysis.Artists);
-				this.status.Text = string.IsNullOrWhiteSpace(this.metadataEditor.TitleEntry.Text)
-					? "Enter a catalog title before saving." : "Metadata previewed.";
+				throw new InvalidOperationException("The editor text changed. Read song details from the current text again.");
 			}
+
+			this.metadataEditor.ApplySourceMetadata(analysis);
 		}).ConfigureAwait(true);
 
 	private async void HandleRevert(object? sender, EventArgs e)
@@ -294,26 +334,65 @@ public sealed partial class SongEditorPage : ContentPage
 			}
 		}).ConfigureAwait(true);
 
-	private SongEditMetadata GetMetadata() => this.metadataEditor.GetMetadata();
+	private async void HandleAddToSetlist(object? sender, EventArgs e)
+		=> await this.RunOperationAsync(
+		async () =>
+		{
+			IReadOnlyList<SetlistRow> setlists = this.session.GetSetlists();
+			if (setlists.Count == 0)
+			{
+				await this.DisplayAlertAsync("Add to Setlist", "Create a setlist from the Setlists tab, then select it here.", "OK").ConfigureAwait(true);
+			}
+			else
+			{
+				string[] choices = [.. setlists.Select((setlist, index) =>
+					$"{index + 1}. {(this.selectedSetlists.ContainsKey(setlist.Id) ? "✓ " : string.Empty)}{setlist.Name}")];
+				string? choice = await this.DisplayActionSheetAsync("Add to Setlist on Save", "Cancel", null, choices).ConfigureAwait(true);
+				int selected = Array.IndexOf(choices, choice);
+				if (selected >= 0)
+				{
+					SetlistRow setlist = setlists[selected];
+					if (!this.selectedSetlists.Remove(setlist.Id)
+						&& await SetlistAddition.ConfirmAsync(this, this.session, setlist, [this.original.SongId], cancellationToken: this.lifetime.Token)
+							.ConfigureAwait(true))
+					{
+						this.selectedSetlists.Add(setlist.Id, setlist.Name);
+					}
 
-	private async void HandleImportMetadata(object? sender, EventArgs e)
+					this.pendingSetlists.Text = "Add on Save · " + string.Join(", ", this.selectedSetlists.Values);
+					this.pendingSetlists.IsVisible = this.selectedSetlists.Count > 0;
+				}
+			}
+		},
+		requireEditor: false).ConfigureAwait(true);
+
+	private SongEditMetadata GetMetadata()
+		=> this.metadataEditor.GetMetadata() with { AddToSetlists = [.. this.selectedSetlists.Keys] };
+
+	private async void HandleExportMetadata(object? sender, EventArgs e)
 		=> await this.RunOperationAsync(async () =>
 		{
 			string source = await this.editor.GetTextAsync(this.lifetime.Token).ConfigureAwait(true);
 			SongEditMetadata metadata = this.GetMetadata();
 			MetadataDirectiveImport import = await Task.Run(() => new MetadataDirectiveImport(source, metadata), this.lifetime.Token).ConfigureAwait(true);
-			MetadataImportPage page = new(import);
-			await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
-			string? updated = await page.Completion.ConfigureAwait(true);
-			if (updated is not null)
+			if (import.Proposals.Count == 0)
 			{
-				if (source != await this.editor.GetTextAsync(this.lifetime.Token).ConfigureAwait(true))
+				await this.DisplayAlertAsync("Song Details", "The song text already matches these details.", "OK").ConfigureAwait(true);
+			}
+			else
+			{
+				MetadataImportPage page = new(import);
+				await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
+				string? updated = await page.Completion.ConfigureAwait(true);
+				if (updated is not null)
 				{
-					throw new InvalidOperationException("The editor text changed during review. Preview the metadata import again.");
-				}
+					if (source != await this.editor.GetTextAsync(this.lifetime.Token).ConfigureAwait(true))
+					{
+						throw new InvalidOperationException("The editor text changed during review. Review writing song details to text again.");
+					}
 
-				await this.editor.ReplaceTextAsync(updated, this.lifetime.Token).ConfigureAwait(true);
-				this.status.Text = "Metadata imported into the buffer. Undo is available; Save commits the text.";
+					await this.editor.ReplaceTextAsync(updated, this.lifetime.Token).ConfigureAwait(true);
+				}
 			}
 		}).ConfigureAwait(true);
 
@@ -347,7 +426,7 @@ public sealed partial class SongEditorPage : ContentPage
 		async () =>
 		{
 			string? source = this.ready ? await this.editor.GetTextAsync(this.lifetime.Token).ConfigureAwait(true) : this.original.Text;
-			bool changed = this.metadataEditor.HasChanges || source != this.original.Text;
+			bool changed = this.selectedSetlists.Count > 0 || this.metadataEditor.HasChanges || source != this.original.Text;
 			await ScreenNavigation.LeaveEditorAsync(this, changed, this.SaveAndCloseAsync, () => this.CloseAsync(false)).ConfigureAwait(true);
 		},
 		requireEditor: false).ConfigureAwait(true);
@@ -375,6 +454,7 @@ public sealed partial class SongEditorPage : ContentPage
 			else
 			{
 				this.saving = true;
+				this.status.Text = string.Empty;
 				this.IsEnabled = !disablePage;
 				try
 				{

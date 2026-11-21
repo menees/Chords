@@ -280,6 +280,25 @@ public sealed class ChordProLyricLine : SegmentedEntry
 
 	#endregion
 
+	#region Internal Methods
+
+	internal static bool HasBracketedChord(string text)
+	{
+		bool result = false;
+		if (text.Contains('['))
+		{
+			Lexer lexer = new(text);
+			while (!result && lexer.Read())
+			{
+				result = lexer.Token.Type == TokenType.Bracketed && Chord.TryParse(lexer.Token.Text, out _);
+			}
+		}
+
+		return result;
+	}
+
+	#endregion
+
 	#region Private Methods
 
 	private static void AddBracketedChord(List<TextSegment> segments, ChordSegment chord)

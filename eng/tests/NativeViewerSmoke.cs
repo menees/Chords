@@ -132,6 +132,34 @@ internal static class Program
 				core.NavigateToString("<html><head><style>" + css + "</style></head><body id='tablature-test'></body></html>");
 				await Wait("document.body?.id === 'tablature-test'");
 				await CheckScript("HtmlTablatureChecks.js");
+				string[] staff = ["e|-------------------------|", "B|-------------------------|", "G|--0--2--4-----------------|",
+					"D|-----------0--2----------|", "A|-------------------------|", "E|-------------------------|"];
+				string[] literalTab = ["       C   F   G  ", .. staff, string.Empty, " \t "];
+				string source = string.Join("\n\n", Enumerable.Range(0, 4).Select(index =>
+					string.Join("\n", Enumerable.Repeat("Synthetic line before the passage", 12)) + "\n"
+					+ (index == 1 ? string.Join("\n", staff) : "{sot}\n" + string.Join("\n", literalTab) + "\n{eot}")));
+				var expectedTabs = Enumerable.Range(0, 4).Select(index => index == 1 ? staff : literalTab).ToArray();
+				foreach (var scenario in new[] { (Font: 18, Width: 1100, Height: 380), (Font: 28, Width: 620, Height: 380), (Font: 28, Width: 620, Height: 150) })
+				{
+					window.Width = scenario.Width;
+					string html = SongDisplaySettings.Render(Menees.Chords.Document.Parse(source), new() { FontSize = scenario.Font, AutoColumns = false, Columns = 2 });
+					html = html.Replace("</head>", $"<style>:root{{--page-block-size:{scenario.Height}px;--page-padding:8px}}</style></head>");
+					core.NavigateToString(html);
+					await Wait("document.querySelectorAll('.song-page').length > 1");
+					await core.ExecuteScriptAsync("window.expectedTabPassages = " + JsonSerializer.Serialize(expectedTabs));
+					await CheckScript("HtmlTablaturePaginationChecks.js");
+					if (scenario.Height == 150)
+					{
+						if (await core.ExecuteScriptAsync("document.querySelectorAll('.oversize-tablature').length > 0") != "true")
+							throw new Exception("Oversize tab fixture did not exercise scrolling");
+						await core.ExecuteScriptAsync("window.dispatchEvent(new Event('resize'));document.documentElement.style.setProperty('--page-block-size','500px');document.querySelector('.chord-sheet').dispatchEvent(new Event('menees-chords-repaginate'))");
+						await Wait("document.querySelectorAll('.oversize-tablature').length === 0");
+						await CheckScript("HtmlTablaturePaginationChecks.js");
+					}
+					using var capture = File.Create(Path.Combine(output, $"tablature-pagination-{scenario.Font}-{scenario.Height}.png"));
+					await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, capture);
+				}
+				window.Width = 700;
 				foreach (int fontSize in new[] { 12, 18, 28 })
 				{
 					foreach (bool diagrams in new[] { true, false })
@@ -192,7 +220,7 @@ internal static class Program
 				await CheckScript("SongComparisonChecks.js");
 				using (var capture = File.Create(Path.Combine(output, "native-comparison.png")))
 					await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, capture);
-				File.WriteAllText(log, "PASS: 100-page PDF painting, bounded canvas, rapid commands, zoom/resize, scroll restoration, both boundaries, last-page load, invalid PDF, streamed native host and input bridge, tablature alignment/scrollbars (including regression sensitivity), Nashville superscripts/quality symbols and diagram-only visibility at 12/18/28 px, continuous section preview without nested scrollers, offline CodeMirror text preservation/undo/redo/highlighting/search/read-only/10,000-line virtualization. Read-only comparison alignment, independent selection/copy, highlights and encoded source/CSP. No Node.js.");
+				File.WriteAllText(log, "PASS: 100-page PDF painting, bounded canvas, rapid commands, zoom/resize, scroll restoration, both boundaries, last-page load, invalid PDF, streamed native host and input bridge, literal tablature whitespace, intact passages across columns/pages, oversize scroll/resize and alignment/scrollbars (including regression sensitivity), Nashville superscripts/quality symbols and diagram-only visibility at 12/18/28 px, continuous section preview without nested scrollers, offline CodeMirror text preservation/undo/redo/highlighting/search/read-only/10,000-line virtualization. Read-only comparison alignment, independent selection/copy, highlights and encoded source/CSP. No Node.js.");
 			}
 			catch (Exception ex) { File.WriteAllText(log, ex.ToString()); Environment.ExitCode = 1; }
 			finally { browser.Dispose(); foreach (var stream in streams) stream.Dispose(); window.Close(); app.Shutdown(); }

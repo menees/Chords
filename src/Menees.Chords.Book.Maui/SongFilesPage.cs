@@ -72,7 +72,7 @@ public sealed partial class SongFilesPage : ContentPage
 		this.up.IsEnabled = index > 0;
 		this.down.IsEnabled = index >= 0 && index + 1 < this.rows.Count;
 		this.rename.IsEnabled = selected is not null;
-		this.archive.IsEnabled = selected is not null;
+		this.archive.IsEnabled = selected is { IsRecoveryVersion: false };
 		this.archive.SetIcon(
 			selected is { IsArchived: true } ? "ArchiveArrowBack" : "Archive",
 			selected is { IsArchived: true } ? "Restore" : "Archive");
@@ -123,12 +123,7 @@ public sealed partial class SongFilesPage : ContentPage
 			if (left is not null && right is not null)
 			{
 				var comparison = await this.session.CompareSongVersionsAsync(this.songId, left.Id, right.Id).ConfigureAwait(true);
-				if (automaticPair)
-				{
-					comparison = comparison.WithChronologicalOrder();
-				}
-
-				SongVersionComparisonPage page = new(comparison, this.session);
+				SongVersionComparisonPage page = new(comparison.WithChronologicalOrder(), this.session);
 				await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
 				result = await page.Completion.ConfigureAwait(true);
 			}
@@ -192,14 +187,14 @@ public sealed partial class SongFilesPage : ContentPage
 		{
 			SongFileRow selected = (SongFileRow)this.files.SelectedItem;
 			bool confirmed = await this.DisplayAlertAsync(
-				"Delete archived sheet?",
+				selected.IsRecoveryVersion ? "Delete recovery sheet?" : "Delete archived sheet?",
 				$"Permanently delete {selected.Name}? Setlist and instrument preferences for this sheet will use their default instead. This cannot be undone.",
 				"Delete Permanently",
 				"Cancel").ConfigureAwait(true);
 			if (confirmed)
 			{
 				await this.session.DeleteArchivedSongFileAsync(this.songId, selected.Id).ConfigureAwait(true);
-				this.status.Text = "Archived sheet permanently deleted.";
+				this.status.Text = selected.IsRecoveryVersion ? "Recovery sheet permanently deleted." : "Archived sheet permanently deleted.";
 			}
 
 			return confirmed;

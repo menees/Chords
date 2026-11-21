@@ -91,7 +91,16 @@ public sealed partial class BookApplicationSession
 		{
 			(IBookStore activeStore, BookLocation activeLocation) = this.GetActiveBook();
 			BookImportResult result = await BookImportService.CreateSongAsync(
-				activeStore, activeLocation, metadata.Title, metadata.Artists, metadata.Tags, text, deviceId, metadata.Scalars, cancellationToken)
+				activeStore,
+				activeLocation,
+				metadata.Title,
+				metadata.Artists,
+				metadata.Tags,
+				text,
+				deviceId,
+				metadata.Scalars,
+				metadata.AddToSetlists,
+				cancellationToken)
 				.ConfigureAwait(false);
 			await this.ReloadAsync(CancellationToken.None).ConfigureAwait(false);
 			return result.SongId;
@@ -450,6 +459,7 @@ public sealed partial class BookApplicationSession
 			}
 
 			metadata.ApplyTo(song, original);
+			SetlistMembership.AddToSetlists(database, metadata.AddToSetlists, [song.Id], deviceId, now);
 
 			song.Revision = NextRevision(song.Revision, deviceId, now);
 			database.Revision = NextRevision(database.Revision, deviceId, now);
@@ -548,6 +558,20 @@ public sealed partial class BookApplicationSession
 		if (!song.MetadataOverrides.ContainsKey("tempo") && song.MetronomeOverride?.BeatsPerMinute is int tempo)
 		{
 			metadata["tempo"] = [tempo.ToString(System.Globalization.CultureInfo.InvariantCulture)];
+		}
+
+		if (!metadata.ContainsKey("tempo"))
+		{
+			string[] sourceTempo = [.. GetCatalogColumnValues(song, "bpm", "tempos")];
+			if (sourceTempo.Length > 0)
+			{
+				metadata["tempo"] = sourceTempo;
+			}
+		}
+
+		if (!metadata.ContainsKey("key") && metadata.TryGetValue("keys", out IReadOnlyList<string>? keys))
+		{
+			metadata["key"] = keys;
 		}
 
 		if (song.DurationSeconds is int duration && !metadata.ContainsKey("duration"))

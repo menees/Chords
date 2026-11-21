@@ -8,6 +8,9 @@ public sealed record SongEditMetadata(string Title, IReadOnlyList<string> Artist
 	public IReadOnlyDictionary<string, IReadOnlyList<string>> Scalars { get; init; }
 		= new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
 
+	/// <summary>Gets setlists receiving another occurrence when this edit is saved.</summary>
+	public IReadOnlyList<Guid> AddToSetlists { get; init; } = [];
+
 	internal void ApplyTo(Song song, SongEditDocument original)
 	{
 		if (this.Title != original.Title)

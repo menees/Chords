@@ -528,9 +528,17 @@ public sealed class FileSystemBookStore : IBookStore, IExternalBookReconciler, I
 			string source = writtenHashes.ContainsKey(file.Id) ? GetManagedPath(stageDirectory, file.RelativePath)
 				: GetManagedPath(rollback, previousFiles[file.Id].RelativePath);
 			string target = GetManagedPath(directory, file.RelativePath);
-			if (writtenHashes.ContainsKey(file.Id) && file.ObservedWriteUtc is DateTimeOffset modified)
+			if (writtenHashes.ContainsKey(file.Id))
 			{
-				File.SetLastWriteTimeUtc(source, modified.UtcDateTime);
+				if (OperatingSystem.IsWindows() && file.RecoveryVersion is not null && SongDates.SheetCreatedUtc(file) is DateTimeOffset created)
+				{
+					File.SetCreationTimeUtc(source, created.UtcDateTime);
+				}
+
+				if (file.ObservedWriteUtc is DateTimeOffset modified)
+				{
+					File.SetLastWriteTimeUtc(source, modified.UtcDateTime);
+				}
 			}
 
 			journal.Move(source, target);

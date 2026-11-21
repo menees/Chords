@@ -15,6 +15,7 @@ public sealed partial class SongMetadataEditor : ContentView
 {
 	#region Private Data
 
+	private const int SecondsPerMinute = 60;
 	private const int Gap = 8;
 	private const int LabelGap = 2;
 	private const int EditGap = 2;
@@ -78,6 +79,8 @@ public sealed partial class SongMetadataEditor : ContentView
 
 	public MauiEntry TitleEntry => this.entries["title"];
 
+	public IReadOnlyList<string> Artists => CatalogValueList.Parse(this.entries["artist"].Text);
+
 	public bool HasChanges => this.original is not null && this.entries.Any(pair => pair.Value.Text != this.OriginalText(pair.Key));
 
 	public void Load(SongEditDocument document)
@@ -89,17 +92,34 @@ public sealed partial class SongMetadataEditor : ContentView
 		}
 	}
 
-	public void FillBlankTitleAndArtists(string? title, IReadOnlyList<string> artists)
+	public void ApplySourceMetadata(SongFileAnalysis analysis)
 	{
-		if (title is not null && string.IsNullOrWhiteSpace(this.TitleEntry.Text))
+		if (analysis.AuthoredTitle is string title)
 		{
 			this.TitleEntry.Text = title;
 		}
 
-		if (string.IsNullOrWhiteSpace(this.entries["artist"].Text))
+		foreach ((string name, MauiEntry entry) in this.entries.Where(pair => pair.Key != "title"))
 		{
-			this.entries["artist"].Text = CatalogValueList.Format(artists);
+			IEnumerable<string> source = name switch
+			{
+				"artist" => analysis.Artists,
+				"tempo" => SourceValues(analysis, "tempo", "bpm", "tempos"),
+				"key" => SourceValues(analysis, "key", "keys"),
+				"tag" => SourceValues(analysis, "tag", "tags"),
+				_ => SourceValues(analysis, name),
+			};
+			string[] values = [.. source.Where(value => !string.IsNullOrWhiteSpace(value))
+				.Select(value => FormatSourceValue(name, value.Trim()))
+				.Where(value => SongMetadataValidation.GetError(name, value) is null)
+				.Distinct(StringComparer.OrdinalIgnoreCase)];
+			if (values.Length > 0)
+			{
+				entry.Text = CatalogValueList.Format(values);
+			}
 		}
+
+		this.ValidateFields();
 	}
 
 	public void LoadSuggestions(BookMetadataValueIndex values) => this.suggestions = values;
@@ -117,7 +137,7 @@ public sealed partial class SongMetadataEditor : ContentView
 		}
 
 		SongMetadataValidation.Validate(scalars, this.original?.Metadata);
-		return new(this.TitleEntry.Text ?? string.Empty, CatalogValueList.Parse(this.entries["artist"].Text), CatalogValueList.Parse(this.entries["tag"].Text))
+		return new(this.TitleEntry.Text ?? string.Empty, this.Artists, CatalogValueList.Parse(this.entries["tag"].Text))
 		{
 			Scalars = scalars,
 		};
@@ -126,6 +146,13 @@ public sealed partial class SongMetadataEditor : ContentView
 	#endregion
 
 	#region Private Methods
+
+	private static IEnumerable<string> SourceValues(SongFileAnalysis analysis, params string[] names)
+		=> names.SelectMany(analysis.GetValues);
+
+	private static string FormatSourceValue(string name, string value)
+		=> name == "duration" && SongMetadata.TryParseDuration(value, out int seconds)
+			? FormattableString.Invariant($"{seconds / SecondsPerMinute}:{seconds % SecondsPerMinute:D2}") : value;
 
 	private static void ConfigurePlaceholder(MauiEntry entry)
 	{

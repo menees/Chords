@@ -18,6 +18,10 @@ public sealed record SongFileAnalysis
 	/// <summary>Gets the best available title.</summary>
 	public required string Title { get; init; }
 
+	/// <summary>Gets the source title when supplied, without the filename fallback.</summary>
+	public string? AuthoredTitle => (this.Metadata.ContainsKey("title") || this.Metadata.ContainsKey("t"))
+		&& !string.IsNullOrWhiteSpace(this.Title) ? this.Title : null;
+
 	/// <summary>Gets the parsed artist names.</summary>
 	public IReadOnlyList<string> Artists { get; init; } = [];
 
@@ -25,4 +29,8 @@ public sealed record SongFileAnalysis
 	public IReadOnlyDictionary<string, IReadOnlyList<SourceMetadataValue>> Metadata { get; init; }
 
 		= new SortedDictionary<string, IReadOnlyList<SourceMetadataValue>>(StringComparer.Ordinal);
+
+	/// <summary>Enumerates authored values for a normalized source field.</summary>
+	public IEnumerable<string> GetValues(string name)
+		=> this.Metadata.TryGetValue(name, out IReadOnlyList<SourceMetadataValue>? values) ? values.Select(value => value.Value) : [];
 }

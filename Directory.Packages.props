@@ -5,6 +5,7 @@
 
 	<ItemGroup>
 		<PackageVersion Include="Blazored.LocalStorage" Version="4.5.0" />
+		<PackageVersion Include="Lucene.Net.QueryParser" Version="4.8.0-beta00018" />
 		<PackageVersion Include="MSTest" Version="4.3.3" />
 		<PackageVersion Include="Menees.Analyzers" Version="4.0.2" />
 		<PackageVersion Include="Menees.Common" Version="5.1.2" />

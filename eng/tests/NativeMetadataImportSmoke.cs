@@ -19,7 +19,7 @@ internal static class NativeMetadataImportSmoke
 		Check(Elements(review).OfType<CheckBox>().Count() == 1, "Unchanged title/key offered as imports");
 		Check(!Elements(review).OfType<Picker>().Any(), "An insertion offered a target selector");
 		Check(Diff(review).Contains("+ {tag: Christian}") && !Diff(review).Contains("meta: tag"), "Tag insertion uses wrong syntax");
-		Click(review, "Apply to Buffer");
+		Click(review, "Apply to Text");
 		string? changed = await review.Completion;
 		Check(changed == Source.Replace("[C]", "{tag: Christian}\r\n[C]"), "Apply did not produce the reviewed tag insertion");
 
@@ -41,12 +41,12 @@ internal static class NativeMetadataImportSmoke
 		Check(target.Items.Count == 2 && target.SelectedIndex == -1 && !Apply(review).IsEnabled, "Ambiguous target was selected implicitly");
 		target.SelectedIndex = 1;
 		Check(Apply(review).IsEnabled, "Explicit duplicate choice did not enable import");
-		Click(review, "Apply to Buffer");
+		Click(review, "Apply to Text");
 		Check(await review.Completion == "{tag: Old}\n{tag: Christian}\n[C]Synthetic body", "Duplicate choice changed another line");
 
 		review = await OpenAsync(owner, changed!, metadata);
 		Check(!Elements(review).OfType<CheckBox>().Any() && !Elements(review).OfType<Picker>().Any(), "Unchanged metadata is selectable");
-		Check(!Apply(review).IsEnabled && Elements(review).OfType<Label>().Any(label => label.Text == "No metadata changes to import."),
+		Check(!Apply(review).IsEnabled && Elements(review).OfType<Label>().Any(label => label.Text == "The song text already matches these details."),
 			"All-matched state is not clear or allows Apply");
 		await CaptureAsync(review, "metadata-import-no-changes.png");
 		Click(review, "Back");
@@ -60,6 +60,8 @@ internal static class NativeMetadataImportSmoke
 		NavigationPage.SetHasNavigationBar(page, false);
 		await owner.Navigation.PushAsync(page, animated: false);
 		await WaitAsync(() => page.Handler?.PlatformView is Microsoft.UI.Xaml.FrameworkElement { IsLoaded: true });
+		Check(page.Title == "Write Song Details to Text" && Apply(page).Icon == "ArrowDownload",
+			"Metadata export review lost its matching caption or icon");
 		return page;
 	}
 	private static IEnumerable<IVisualTreeElement> Elements(IVisualTreeElement root)
@@ -68,7 +70,7 @@ internal static class NativeMetadataImportSmoke
 		foreach (var element in root.GetVisualChildren())
 			foreach (var descendant in Elements(element)) yield return descendant;
 	}
-	private static FluentIconButton Apply(MetadataImportPage page) => Elements(page).OfType<FluentIconButton>().Single(button => button.Description == "Apply to Buffer");
+	private static FluentIconButton Apply(MetadataImportPage page) => Elements(page).OfType<FluentIconButton>().Single(button => button.Description == "Apply to Text");
 	private static string Diff(MetadataImportPage page) => Elements(page).OfType<Label>().Single(label => label.FontFamily == "Consolas").Text;
 	private static void Click(MetadataImportPage page, string description)
 		=> ((IButtonController)Elements(page).OfType<FluentIconButton>().Single(button => button.Description == description)).SendClicked();

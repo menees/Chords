@@ -31,6 +31,7 @@ public sealed class DocumentParser
 	private readonly Func<LineContext, Entry?>[] lineParsers;
 	private readonly Func<GroupContext, IReadOnlyList<Entry>>[] groupers;
 	private readonly Func<StructuredContext, IReadOnlyList<Entry>?>[] structuredParsers;
+	private readonly bool parseTablature;
 
 	#endregion
 
@@ -68,6 +69,7 @@ public sealed class DocumentParser
 
 		this.TryChordDefinitions = this.lineParsers.Contains(ChordDefinitions.TryParse);
 		this.TryParseComment = this.lineParsers.Contains(Comment.TryParse);
+		this.parseTablature = this.lineParsers.Contains(TablatureLine.TryParse);
 	}
 
 	#endregion
@@ -265,10 +267,15 @@ public sealed class DocumentParser
 		string? rawLineText;
 		while ((rawLineText = reader.ReadLine()) != null)
 		{
-			string convertedLineText = this.TabWidth == null ? rawLineText : ConvertTabsToSpaces(rawLineText, this.TabWidth.Value);
+			bool inTab = this.parseTablature && context.State.ContainsKey(ChordProDirectiveLine.TabStateKey);
+			string convertedLineText = this.TabWidth == null || inTab ? rawLineText : ConvertTabsToSpaces(rawLineText, this.TabWidth.Value);
 			context.SetLine(convertedLineText);
 
-			if (string.IsNullOrWhiteSpace(context.LineText))
+			if (inTab && TablatureLine.TryParseEnvironment(context) is TablatureLine tablature)
+			{
+				result.Add(tablature);
+			}
+			else if (string.IsNullOrWhiteSpace(context.LineText))
 			{
 				Entry blank = context.State.TryGetValue(ChordProDirectiveLine.DelegateStateKey, out object? delegateState)
 					&& delegateState is string

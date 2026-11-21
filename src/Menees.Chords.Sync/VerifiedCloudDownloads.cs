@@ -44,6 +44,10 @@ internal sealed class VerifiedCloudDownloads : IAsyncDisposable
 		this.progress = progress;
 		this.lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
 		this.Report(0);
+		if (snapshot.Database.SongFiles.Count == 0)
+		{
+			this.ReportSavingDevice();
+		}
 	}
 
 	#endregion
@@ -71,6 +75,10 @@ internal sealed class VerifiedCloudDownloads : IAsyncDisposable
 		if (this.next < this.snapshot.Database.SongFiles.Count)
 		{
 			this.Enqueue();
+		}
+		else if (this.pending.Count == 0)
+		{
+			this.ReportSavingDevice();
 		}
 
 		return result;
@@ -141,10 +149,14 @@ internal sealed class VerifiedCloudDownloads : IAsyncDisposable
 		}
 	}
 
+	private void ReportSavingDevice()
+		=> BookSyncProgressAdapter.Report(this.progress, new("Saving the downloaded book…") { Phase = BookSyncPhase.SavingDevice });
+
 	private void Report(int count)
 	{
 		int total = this.snapshot.Database.SongFiles.Count;
-		BookSyncProgressAdapter.Report(this.progress, new($"Downloading and verifying sheets: {count} of {total} completed.", count, total));
+		BookSyncProgressAdapter.Report(
+			this.progress, new($"Downloading and verifying sheets: {count} of {total} completed.", count, total) { Phase = BookSyncPhase.PreparingSheets });
 	}
 
 	#endregion

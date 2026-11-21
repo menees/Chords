@@ -609,6 +609,16 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 		{
 			previous.Add([.. element.Nodes()]);
 		}
+		else if (HasClass(element, "tablature-line"))
+		{
+			if (previous is null || !HasClass(previous, "tablature-block"))
+			{
+				previous = new("div", new XAttribute("class", "tablature-block"));
+				this.currentContainer.Add(previous);
+			}
+
+			previous.Add(element);
+		}
 		else
 		{
 			this.currentContainer.Add(element);
@@ -1267,12 +1277,15 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 			}
 			else
 			{
-				result.Add(new XText(segment.Text));
+				result.Add(new XText(FormatChordAnnotation(segment.Text)));
 			}
 		}
 
 		return result;
 	}
+
+	private static string FormatChordAnnotation(string annotation)
+		=> annotation.Equals("N.C.", StringComparison.OrdinalIgnoreCase) ? "NC" : annotation;
 
 	private static string NormalizeParenthesizedComment(Comment comment)
 	{
@@ -1627,7 +1640,7 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 		public RenderToken(ChordAnnotationSegment annotation)
 		{
 			this.IsAnnotation = true;
-			this.Text = annotation.Annotation;
+			this.Text = FormatChordAnnotation(annotation.Annotation);
 		}
 
 		public RenderToken(string text, bool isWhiteSpace)

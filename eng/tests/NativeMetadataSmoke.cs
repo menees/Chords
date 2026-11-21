@@ -92,7 +92,7 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 				}
 
 				await NativeComparisonSmoke.RunAsync(page);
-				File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "result.txt"), "PASS: Production comparison text/PDF/mixed/source-handle checks and native saved-tab defaults/sorting/error/retry/cancel.");
+				File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "result.txt"), "PASS: Production comparison text/PDF/mixed/source-handle and Keep confirmation/cancel/navigation checks and native saved-tab defaults/sorting/error/retry/cancel.");
 			}
 			catch (Exception error) { File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "result.txt"), error.ToString()); }
 			finally { Microsoft.UI.Xaml.Application.Current.Exit(); }

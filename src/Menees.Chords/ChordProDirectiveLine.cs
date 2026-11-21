@@ -254,6 +254,19 @@ public sealed partial class ChordProDirectiveLine : Entry
 
 	#region Internal Methods
 
+	internal static bool IsEndOfTab(string text)
+	{
+		bool result = false;
+		if (text.AsSpan().TrimStart().StartsWith("{", StringComparison.Ordinal))
+		{
+			Match match = DirectiveRegex.Match(text);
+			string name = match.Groups["name"].Value;
+			result = match.Success && (name.Equals("eot", Comparison) || name.Equals("end_of_tab", Comparison));
+		}
+
+		return result;
+	}
+
 	internal static ChordProDirectiveLine Create(string name, string? argument, bool? preferLongNames, bool tryParseArgument = true)
 	{
 		ChordProDirectiveName qualifiedName = new(name);

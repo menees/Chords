@@ -1,12 +1,16 @@
 #region Using Directives
 
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Menees.Chords.Book.Application;
+using Microsoft.UI.Dispatching;
 using Microsoft.Web.WebView2.Core;
 using Windows.Storage.Streams;
+using NativeWebView = Microsoft.UI.Xaml.Controls.WebView2;
 
 #endregion
 
@@ -23,8 +27,13 @@ public sealed partial class WindowsDocumentViewer : IDocumentViewer, IDisposable
 	private readonly WebView view;
 	private readonly List<IRandomAccessStream> responseStreams = [];
 	private CoreWebView2? core;
+	private CoreWebView2? displayedCore;
 	private DocumentViewerContent? content;
 	private string? viewerHtml;
+	private string? pdfViewerUrl;
+	private NativeWebView? queuedBrowser;
+	private NativeWebView? startingBrowser;
+	private Task? browserInitialization;
 	private int generation;
 	private bool startAtEnd;
 
@@ -40,7 +49,7 @@ public sealed partial class WindowsDocumentViewer : IDocumentViewer, IDisposable
 
 	public void ApplyTheme()
 	{
-		if (this.view.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.WebView2 { CoreWebView2: not null } browser)
+		if (this.view.Handler?.PlatformView is NativeWebView { CoreWebView2: not null } browser)
 		{
 			AppTheme theme = global::Microsoft.Maui.Controls.Application.Current?.UserAppTheme ?? AppTheme.Unspecified;
 			browser.CoreWebView2.Profile.PreferredColorScheme = theme switch
@@ -55,8 +64,12 @@ public sealed partial class WindowsDocumentViewer : IDocumentViewer, IDisposable
 	/// <summary>Initializes the native browser before navigating a standalone read-only HTML view.</summary>
 	public async Task LoadReadOnlyHtmlAsync(string html, CancellationToken cancellationToken = default)
 	{
-		this.Clear();
-		await this.ShowHtmlAsync(html, this.generation, cancellationToken).ConfigureAwait(true);
+		this.ReleaseDocument();
+		CoreWebView2? browser = await this.GetReadyCoreAsync(this.generation, cancellationToken).ConfigureAwait(true);
+		if (browser is not null)
+		{
+			this.ShowHtml(browser, html);
+		}
 	}
 
 	public async Task LoadAsync(
@@ -66,32 +79,22 @@ public sealed partial class WindowsDocumentViewer : IDocumentViewer, IDisposable
 		CancellationToken cancellationToken = default)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
-		this.Clear();
+		this.ReleaseDocument();
 		this.generation = generation;
 		this.content = content;
 		this.startAtEnd = startAtEnd;
-		if (content.OpenPdf is null)
+		CoreWebView2? browser = await this.GetReadyCoreAsync(generation, cancellationToken).ConfigureAwait(true);
+		if (browser is not null && content.OpenPdf is null)
 		{
 			string html = TextViewerBridge.Attach(content.Html ?? string.Empty, generation, startAtEnd, content.Position, content.InputBindings);
-			this.view.Source = new HtmlWebViewSource { Html = html };
+			this.ShowHtml(browser, html);
 		}
-		else
+		else if (browser is not null)
 		{
-			if (this.view.Handler?.PlatformView is not Microsoft.UI.Xaml.Controls.WebView2 browser)
-			{
-				throw new InvalidOperationException("The sheet viewer is not available yet.");
-			}
-
-			await browser.EnsureCoreWebView2Async().AsTask(cancellationToken).ConfigureAwait(true);
-			if (this.generation != generation || this.content != content)
-			{
-				return;
-			}
-
-			if (this.core != browser.CoreWebView2)
+			if (this.core != browser)
 			{
 				this.Disconnect();
-				this.core = browser.CoreWebView2;
+				this.core = browser;
 				string assets = Path.Combine(AppContext.BaseDirectory, "Viewer");
 				this.core.SetVirtualHostNameToFolderMapping(AssetHostName, assets, CoreWebView2HostResourceAccessKind.Allow);
 				this.core.AddWebResourceRequestedFilter($"https://{HostName}/*", CoreWebView2WebResourceContext.All);
@@ -102,11 +105,9 @@ public sealed partial class WindowsDocumentViewer : IDocumentViewer, IDisposable
 					.Replace("__ASSET_ORIGIN__", $"https://{AssetHostName}", StringComparison.Ordinal);
 			}
 
-			cancellationToken.ThrowIfCancellationRequested();
-			if (this.generation == generation && this.content == content)
-			{
-				this.view.Source = new UrlWebViewSource { Url = $"https://{HostName}/viewer.html?generation={generation}" };
-			}
+			this.pdfViewerUrl = $"https://{HostName}/viewer.html?generation={generation}";
+			this.displayedCore = browser;
+			browser.Navigate(this.pdfViewerUrl);
 		}
 	}
 
@@ -156,39 +157,115 @@ public sealed partial class WindowsDocumentViewer : IDocumentViewer, IDisposable
 
 	public void Clear()
 	{
-		this.generation++;
-		this.content = null;
-		if (this.view.Source is not null and not HtmlWebViewSource { Html.Length: 0 })
+		this.ReleaseDocument();
+		CoreWebView2? displayed = this.displayedCore;
+		this.displayedCore = null;
+		if (displayed is not null && this.view.Handler?.PlatformView is NativeWebView browser && browser.CoreWebView2 == displayed)
 		{
-			this.view.Source = new HtmlWebViewSource { Html = string.Empty };
+			displayed.Navigate("about:blank");
 		}
+	}
 
-		foreach (IRandomAccessStream stream in this.responseStreams)
+	#endregion
+
+	#region Internal Methods
+
+	internal bool TryGetExternalLink(string url, [NotNullWhen(true)] out Uri? uri)
+		=> Uri.TryCreate(url, UriKind.Absolute, out uri)
+			&& uri.Scheme is "http" or "https"
+			&& !StringComparer.Ordinal.Equals(this.pdfViewerUrl, url);
+
+	internal void QueueBrowserWarmUp()
+	{
+		if (this.view.Handler?.PlatformView is NativeWebView { CoreWebView2: null } browser && !ReferenceEquals(this.queuedBrowser, browser)
+			&& browser.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => _ = this.WarmUpBrowserAsync(browser)))
 		{
-			stream.Dispose();
+			this.queuedBrowser = browser;
 		}
-
-		this.responseStreams.Clear();
 	}
 
 	#endregion
 
 	#region Private Methods
 
-	private async Task ShowHtmlAsync(string html, int expectedGeneration, CancellationToken cancellationToken)
+	private async Task<CoreWebView2?> GetReadyCoreAsync(int expectedGeneration, CancellationToken cancellationToken)
 	{
-		if (this.view.Handler?.PlatformView is not Microsoft.UI.Xaml.Controls.WebView2 browser)
+		cancellationToken.ThrowIfCancellationRequested();
+		if (this.view.Handler?.PlatformView is not NativeWebView browser)
 		{
 			throw new InvalidOperationException("The sheet viewer is not available yet.");
 		}
 
-		await browser.EnsureCoreWebView2Async().AsTask(cancellationToken).ConfigureAwait(true);
-		cancellationToken.ThrowIfCancellationRequested();
-		if (this.generation == expectedGeneration)
+		try
 		{
-			this.ApplyTheme();
-			this.view.Source = new HtmlWebViewSource { Html = html };
+			if (browser.CoreWebView2 is null)
+			{
+				await this.EnsureBrowserAsync(browser).WaitAsync(cancellationToken).ConfigureAwait(true);
+			}
 		}
+		catch (Exception error) when (error is COMException or InvalidOperationException && !this.IsCurrentBrowser(browser, expectedGeneration))
+		{
+			// WebView2 may close while a superseded load is awaiting initialization.
+		}
+
+		cancellationToken.ThrowIfCancellationRequested();
+		return this.IsCurrentBrowser(browser, expectedGeneration)
+			? browser.CoreWebView2 ?? throw new InvalidOperationException("WebView2 could not start the sheet viewer.")
+			: null;
+	}
+
+	private bool IsCurrentBrowser(NativeWebView browser, int expectedGeneration)
+		=> this.generation == expectedGeneration && ReferenceEquals(this.view.Handler?.PlatformView, browser);
+
+	private Task EnsureBrowserAsync(NativeWebView browser)
+	{
+		if (!ReferenceEquals(this.startingBrowser, browser) || this.browserInitialization is null or { IsCompleted: true })
+		{
+			this.startingBrowser = browser;
+			this.browserInitialization = browser.EnsureCoreWebView2Async().AsTask();
+		}
+
+		return this.browserInitialization;
+	}
+
+	private async Task WarmUpBrowserAsync(NativeWebView browser)
+	{
+		try
+		{
+			if (ReferenceEquals(this.view.Handler?.PlatformView, browser) && browser.CoreWebView2 is null)
+			{
+				await this.EnsureBrowserAsync(browser).ConfigureAwait(true);
+			}
+		}
+		catch (Exception error) when (error is COMException or InvalidOperationException)
+		{
+			// The regular load can retry initialization and report a failure.
+			System.Diagnostics.Debug.WriteLine(error);
+		}
+	}
+
+	private void ShowHtml(CoreWebView2 browser, string html)
+	{
+		this.ApplyTheme();
+		this.displayedCore = browser;
+
+		// The rendered document is self-contained. Navigate through the initialized core so the
+		// load stays in the caller's task and an obsolete load cannot navigate a detached view.
+		SongBrowserProfile.Mark("WebView2 navigation requested");
+		browser.NavigateToString(html);
+	}
+
+	private void ReleaseDocument()
+	{
+		this.generation++;
+		this.content = null;
+		this.pdfViewerUrl = null;
+		foreach (IRandomAccessStream stream in this.responseStreams)
+		{
+			stream.Dispose();
+		}
+
+		this.responseStreams.Clear();
 	}
 
 	private void Disconnect()

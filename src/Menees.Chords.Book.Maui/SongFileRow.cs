@@ -13,6 +13,10 @@ public sealed class SongFileRow
 
 	public bool IsArchived => this.file.IsArchived;
 
+	public bool IsRecoveryVersion => this.file.IsRecoveryVersion;
+
+	public bool IsUserArchived => this.IsArchived && !this.IsRecoveryVersion;
+
 	public bool CanEdit => !this.file.IsArchived && !this.file.IsRecoveryVersion
 		&& this.file.MediaKind == MediaKind.Text && this.file.SourceFormat != SourceFormat.OpenSongXml;
 
@@ -29,7 +33,7 @@ public sealed class SongFileRow
 			_ => "Text",
 		},
 		this.file.IsDefault ? "Default sheet" : string.Empty,
-		this.file.IsArchived ? "Archived" : string.Empty,
+		this.IsUserArchived ? "Archived" : string.Empty,
 		this.file.IsRecoveryVersion ? "Recovery version" : string.Empty,
 	}.Where(value => value.Length > 0));
 }

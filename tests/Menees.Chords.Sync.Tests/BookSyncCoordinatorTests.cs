@@ -82,10 +82,13 @@ public sealed class BookSyncCoordinatorTests
 		(await this.SyncLockedAsync(this.storeA, this.bookA, this.deviceA, progress: progress)).UploadedSheets.ShouldBe(1);
 		BookSyncProgress[] cleanup = [.. progress.Values.Where(value => value.Message.StartsWith("Removing obsolete cloud sheets:", StringComparison.Ordinal))];
 		cleanup.Select(value => value.CompletedSheets).ShouldBe([0, 1, 2]);
-		cleanup.ShouldAllBe(value => value.TotalSheets == 2);
+		cleanup.ShouldAllBe(value => value.TotalSheets == 2 && value.Phase == BookSyncPhase.CleaningCloud);
 		string[] messages = [.. progress.Values.Select(value => value.Message)];
 		int saving = Array.IndexOf(messages, "Saving the cloud book…");
 		saving.ShouldBeGreaterThanOrEqualTo(0);
+		progress.Values[saving].Phase.ShouldBe(BookSyncPhase.SavingCloud);
+		progress.Values.FindIndex(value => value.Phase == BookSyncPhase.SavingState)
+			.ShouldBeGreaterThan(Array.IndexOf(messages, cleanup[^1].Message));
 		saving.ShouldBeLessThan(Array.IndexOf(messages, cleanup[0].Message));
 		CloudBookSnapshot migrated = (await CloudBookReader.ReadAsync(this.cloud, token))!;
 		migrated.Database.SongFiles.Single().RelativePath.ShouldBe(clean);
@@ -334,7 +337,7 @@ public sealed class BookSyncCoordinatorTests
 		await BookSyncCoordinator.ExecuteWithProgressAsync(this.storeA, this.bookA, this.cloud, lease, review, progress, token);
 		BookSyncProgress[] uploads = [.. progress.Values.Where(value => value.Message.StartsWith("Uploading:", StringComparison.Ordinal))];
 		uploads.Select(value => value.CompletedSheets).ShouldBe((int?[])[0, 1, 2]);
-		uploads.All(value => value.TotalSheets == 2).ShouldBeTrue();
+		uploads.All(value => value.TotalSheets == 2 && value.Phase == BookSyncPhase.UploadingSheets).ShouldBeTrue();
 		this.cloud.Mutations.Count(action => action.StartsWith("Create:", StringComparison.Ordinal)).ShouldBe(3);
 		progress.Values.Last().Message.ShouldBe("Sync completed.");
 		progress.Values.Clear();
@@ -890,7 +893,10 @@ public sealed class BookSyncCoordinatorTests
 		replica.MaximumActive.ShouldBe(4);
 		progress.Values.Where(value => value.TotalSheets.HasValue).Select(value => value.CompletedSheets)
 			.ShouldBe(Enumerable.Range(0, sheetCount + 1).Select(value => (int?)value));
-		progress.Values.Where(value => value.TotalSheets.HasValue).ShouldAllBe(value => value.TotalSheets == sheetCount);
+		progress.Values.Where(value => value.TotalSheets.HasValue).ShouldAllBe(
+			value => value.TotalSheets == sheetCount && value.Phase == BookSyncPhase.PreparingSheets);
+		progress.Values.Where(value => value.Phase != BookSyncPhase.Unspecified).Select(value => value.Phase).Distinct()
+			.ShouldBe([BookSyncPhase.Comparing, BookSyncPhase.PreparingSheets, BookSyncPhase.SavingDevice, BookSyncPhase.SavingState]);
 		ChordDatabase actual = await this.ReadAsync(this.storeB, result);
 		actual.Id.ShouldBe(original.Id);
 		actual.SongFiles.Count.ShouldBe(sheetCount);

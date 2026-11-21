@@ -69,7 +69,7 @@ public static class BookSyncRecovery
 				if (!currentFiles.ContainsKey(recoveryId))
 				{
 					SongFile recovery = SyncEntityFingerprint.Clone(capturedFiles[asset.FileId]);
-					if (!currentSongs.TryGetValue(recovery.SongId, out Song? owner))
+					if (!currentSongs.ContainsKey(recovery.SongId))
 					{
 						Song song = SyncEntityFingerprint.Clone(capturedSongs[recovery.SongId]);
 						song.Id = RecoveryId(pending.Id, song.Id);
@@ -82,12 +82,13 @@ public static class BookSyncRecovery
 						}
 
 						recovery.SongId = song.Id;
-						owner = song;
 					}
 
-					recovery.Id = recoveryId;
 					recovery.RelativePath = PortableManagedFileName.Create(
-						"Recovered " + owner.Title, recoveryId, Path.GetExtension(asset.Name));
+						RecoveryVersionProvenance.FileNamePrefix + Path.GetFileNameWithoutExtension(BookSyncChanges.SheetName(recovery)),
+						recoveryId,
+						Path.GetExtension(recovery.RelativePath));
+					recovery.Id = recoveryId;
 					recovery.IsArchived = true;
 					recovery.DisplayPriority = int.MaxValue;
 					recovery.RecoveryVersion = new()

@@ -86,8 +86,15 @@ public static class SongVersionComparisonService
 		}
 
 		DateTimeOffset now = DateTimeOffset.UtcNow;
+		List<SongFile> renamed = [];
 		foreach (SongFile file in new[] { left, right }.Where(file => file != deleted))
 		{
+			if (file.RecoveryVersion is { } recovery && file.RelativePath.StartsWith(RecoveryVersionProvenance.FileNamePrefix, StringComparison.Ordinal))
+			{
+				file.RelativePath = GetRetainedPath(file, recovery, ordered, deleted);
+				renamed.Add(file);
+			}
+
 			file.IsArchived = false;
 			file.RecoveryVersion = null;
 			file.SavedVersion = null;
@@ -108,25 +115,41 @@ public static class SongVersionComparisonService
 		}
 
 		database.Revision = Next(database.Revision, deviceId, now);
-		string result;
 		if (deleted is null)
 		{
 			await VerifySideAsync(store, location, comparison.Left, cancellationToken).ConfigureAwait(false);
 			await VerifySideAsync(store, location, comparison.Right, cancellationToken).ConfigureAwait(false);
+		}
+
+		string result;
+		if (deleted is null && renamed.Count == 0)
+		{
 			result = await store.CommitMetadataAsync(location, comparison.ExpectedJson, database, cancellationToken).ConfigureAwait(false);
 		}
 		else
 		{
 			await using IStagedBookWrite write = await store.StageWriteAsync(location, comparison.ExpectedJson, cancellationToken).ConfigureAwait(false);
 			write.VerifyOriginalAssets = true;
+			foreach (SongFile file in renamed)
+			{
+				await write.RenameManagedAssetAsync(file.Id, file.RelativePath, cancellationToken).ConfigureAwait(false);
+			}
 
-			// Re-stage exactly the retained bytes so the commit validates both compared originals, including an external edit during copying.
-			await using Stream source = await store.OpenManagedAssetAsync(location, kept.Id, cancellationToken).ConfigureAwait(false);
-			await write.WriteManagedAssetAsync(kept.Id, kept.RelativePath, source, cancellationToken).ConfigureAwait(false);
-			await write.DeleteManagedAssetAsync(deleted.Id, cancellationToken).ConfigureAwait(false);
-			database.SongFiles.Remove(deleted);
-			database.Tombstones.Add(new() { EntityId = deleted.Id, EntityType = nameof(SongFile), Revision = Next(deleted.Revision, deviceId, now) });
-			SongFilePreferenceService.Replace(database, deleted.Id, kept.Id, deviceId, now);
+			if (deleted is not null)
+			{
+				if (renamed.Count == 0)
+				{
+					// Include the unchanged retained path in the transaction so both original hashes are checked at commit.
+					await using Stream source = await store.OpenManagedAssetAsync(location, kept.Id, cancellationToken).ConfigureAwait(false);
+					await write.WriteManagedAssetAsync(kept.Id, kept.RelativePath, source, cancellationToken).ConfigureAwait(false);
+				}
+
+				await write.DeleteManagedAssetAsync(deleted.Id, cancellationToken).ConfigureAwait(false);
+				database.SongFiles.Remove(deleted);
+				database.Tombstones.Add(new() { EntityId = deleted.Id, EntityType = nameof(SongFile), Revision = Next(deleted.Revision, deviceId, now) });
+				SongFilePreferenceService.Replace(database, deleted.Id, kept.Id, deviceId, now);
+			}
+
 			result = DatabaseJson.Serialize(database);
 			await write.WriteDatabaseJsonAsync(result, cancellationToken).ConfigureAwait(false);
 			await write.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -153,13 +176,17 @@ public static class SongVersionComparisonService
 			file.Id,
 			file.RelativePath,
 			file.MediaKind,
-			file.Revision.ModifiedUtc,
+			file.ObservedWriteUtc ?? (file.RecoveryVersion is null ? file.Revision.ModifiedUtc : null),
 			file.IsArchived,
 			file.RecoveryVersion?.RecoveredFromSyncUtc,
 			file.ContentHash,
 			text,
 			usedBySetlists,
-			usedByInstruments);
+			usedByInstruments)
+		{
+			CreatedUtc = SongDates.SheetCreatedUtc(file),
+			WinningSheetId = file.RecoveryVersion?.WinningFileId,
+		};
 	}
 
 	internal static async Task<string> ReadTextAsync(Stream source, string? textEncoding, string contentHash, CancellationToken cancellationToken)
@@ -200,6 +227,24 @@ public static class SongVersionComparisonService
 		await using Stream source = await store.OpenManagedAssetAsync(location, file.Id, cancellationToken).ConfigureAwait(false);
 		return await ReadTextAsync(source, file.TextEncoding, file.ContentHash, cancellationToken).ConfigureAwait(false);
 	}
+
+	private static string GetRetainedPath(
+		SongFile file, RecoveryVersionProvenance recovery, List<SongFile> sheets, SongFile? deleted)
+	{
+		string name = GetDisplayName(file.RelativePath[RecoveryVersionProvenance.FileNamePrefix.Length..], file.Id)
+			.Replace($" [{recovery.OriginalConflictingFileId:D}]", string.Empty, StringComparison.OrdinalIgnoreCase);
+		string stem = deleted?.Id == recovery.OriginalConflictingFileId
+			? Path.GetFileNameWithoutExtension(GetDisplayName(deleted.RelativePath, deleted.Id))
+			: Path.GetFileNameWithoutExtension(name);
+		HashSet<string> occupied = new(
+			sheets.Where(other => other != file && other != deleted).Select(other => GetDisplayName(other.RelativePath, other.Id)),
+			PortableManagedFileName.Comparer);
+		string path = PortableManagedFileName.Create(stem, file.Id, Path.GetExtension(name));
+		return PortableManagedFileName.ChooseAvailable(path, file.Id, candidate => occupied.Contains(GetDisplayName(candidate, file.Id)));
+	}
+
+	private static string GetDisplayName(string path, Guid id)
+		=> PortableManagedFileName.WithoutLegacySyncToken(path, id).Replace($" [{id:D}]", string.Empty, StringComparison.OrdinalIgnoreCase);
 
 	private static RevisionStamp Next(RevisionStamp prior, Guid deviceId, DateTimeOffset now)
 		=> new() { Revision = checked(prior.Revision + 1), DeviceId = deviceId, ModifiedUtc = now };

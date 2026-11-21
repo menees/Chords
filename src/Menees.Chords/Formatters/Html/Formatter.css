@@ -244,9 +244,21 @@ body {
 	white-space: pre;
 }
 
+.tablature-block {
+	break-inside: avoid;
+}
+
+.tablature-block.oversize-tablature {
+	overflow-y: auto;
+}
+
 .tablature-line {
 	font-size: var(--tablature-size);
 	margin-block: 0;
+}
+
+.tablature-line:empty::before {
+	content: "\200b";
 }
 
 .grid-line {
@@ -449,7 +461,13 @@ body {
 		min-inline-size: 0;
 	}
 
+	.tablature-block.oversize-tablature {
+		max-block-size: none !important;
+		overflow: visible;
+	}
+
 	.section,
+	.tablature-block,
 	.chord-line,
 	.chord-only-line,
 	.lyric-line,

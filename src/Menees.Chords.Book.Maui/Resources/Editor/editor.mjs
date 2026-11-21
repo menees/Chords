@@ -1,7 +1,7 @@
 import { indexSections, sectionAt, sectionText } from './preview-section.mjs';
 import { EditorState, Compartment } from '@codemirror/state';
-import { EditorView, keymap, lineNumbers, highlightActiveLine, drawSelection } from '@codemirror/view';
-import { defaultKeymap, history, historyKeymap, undo, redo } from '@codemirror/commands';
+import { EditorView, keymap, lineNumbers, highlightActiveLine, drawSelection, Decoration, MatchDecorator, ViewPlugin } from '@codemirror/view';
+import { defaultKeymap, history, historyKeymap, isolateHistory, undo, redo } from '@codemirror/commands';
 import { searchKeymap, search, openSearchPanel } from '@codemirror/search';
 import { StreamLanguage, syntaxHighlighting, HighlightStyle } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
@@ -45,6 +45,36 @@ function showSearch(editor, replace = false) {
 	return true;
 }
 const notify = type => window.chrome?.webview?.postMessage(type);
+const links = new MatchDecorator({
+	regexp: /\bhttps?\\?:\/\/[^\s<>"'\x60{}]+/gi,
+	decorate(add, from, to, match) {
+		const text = match[0].replace(/[.!?,;:]+$/, '').replace(/[)\]]+$/, '');
+		try {
+			const url = new URL(text.replace(/\\:/g, ':'));
+			add(from, from + text.length, Decoration.mark({
+				tagName: 'a', class: 'cm-link',
+				attributes: { href: url.href, title: 'Double-click to open in your browser' }
+			}));
+		} catch (error) {
+			if (!(error instanceof TypeError)) throw error;
+		}
+	}
+});
+const linkHighlighting = ViewPlugin.define(view => ({
+	decorations: links.createDeco(view),
+	update(update) { this.decorations = links.updateDeco(update, this.decorations); }
+}), { decorations: plugin => plugin.decorations });
+function editorLink(event) { return event.target.closest?.('a.cm-link'); }
+const linkEvents = EditorView.domEventHandlers({
+	click(event) { return !!editorLink(event); },
+	auxclick(event) { return !!editorLink(event); },
+	dblclick(event) {
+		const link = editorLink(event);
+		if (!link) return false;
+		notify('open-link:' + link.href);
+		return true;
+	}
+});
 const darkTheme = EditorView.theme({
 	'&': { color: '#ededed', backgroundColor: '#202020' },
 	'.cm-content': { caretColor: '#ededed' },
@@ -60,7 +90,7 @@ function makeState(text) {
 		EditorState.phrases.of({ next: 'Next', previous: 'Previous', all: 'All',
 			'match case': 'Match case', regexp: 'Regexp', 'by word': 'By word',
 			replace: 'Replace', 'replace all': 'Replace all', close: 'Close' }),
-		lineNumbers(), history(), drawSelection(), highlightActiveLine(), search(), songLanguage,
+		lineNumbers(), history(), drawSelection(), highlightActiveLine(), search(), songLanguage, linkHighlighting, linkEvents,
 		syntaxHighlighting(highlights), keymap.of([{ key: 'Mod-s', run: () => { notify('save'); return true; }, preventDefault: true }, { key: 'Mod-y', run: redo }, { key: 'Mod-Shift-z', run: redo }, { key: 'Mod-h', run: editor => showSearch(editor, true) }, { key: 'Mod-f', run: editor => showSearch(editor) }, ...defaultKeymap, ...historyKeymap, ...searchKeymap]),
 		EditorView.contentAttributes.of({ 'aria-label': 'Song source', spellcheck: 'false' }),
 		readOnly.of(EditorState.readOnly.of(false)), theme.of(dark.matches ? darkTheme : []),
@@ -91,7 +121,9 @@ window.chordBookEditor = {
 		document.documentElement.style.setProperty('--editor-ui-font-family', JSON.stringify(family) + ', system-ui');
 		document.documentElement.style.setProperty('--editor-ui-font-size', size + 'px');
 	},
-	replaceText(text) { view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }); },
+	replaceText(text) {
+		view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text }, annotations: isolateHistory.of('full') });
+	},
 	setReadOnly(value) { view.dispatch({ effects: readOnly.reconfigure([EditorState.readOnly.of(value), EditorView.editable.of(!value)]) }); },
 	undo() { view.focus(); return undo(view); }, redo() { view.focus(); return redo(view); },
 	search(replace = false) { showSearch(view, replace); }, focus() { view.focus(); }

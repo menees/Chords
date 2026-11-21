@@ -128,13 +128,21 @@ public sealed partial class BookApplicationSession
 
 	/// <summary>Searches the current catalog using the shared normalized metadata index.</summary>
 	public IReadOnlyList<SongCatalogItem> Search(string? query, bool includeArchived = false)
+		=> this.Search(query, includeArchived, useLegacySyntax: false);
+
+	/// <summary>Searches the current catalog, optionally using the original saved-search grammar.</summary>
+	public IReadOnlyList<SongCatalogItem> Search(string? query, bool includeArchived, bool useLegacySyntax)
 	{
 		BookSearchIndex index = this.searchIndex ?? throw new InvalidOperationException("The search index is unavailable.");
 		Dictionary<Guid, SongCatalogItem> items = this.catalogItems
 			?? throw new InvalidOperationException("The catalog is unavailable.");
+		query ??= string.Empty;
+		BookSearchQuery.Expression? expression = !useLegacySyntax && BookSearchQuery.UsesBooleanSyntax(query)
+			? BookBooleanSearch.Parse(query)
+			: BookSearchQuery.Parse(query);
 		return
 		[
-			.. index.Search(query ?? string.Empty)
+			.. index.Search(expression)
 				.Select(hit => items[hit.SongId])
 				.Where(song => includeArchived || !song.IsArchived),
 		];
@@ -279,23 +287,10 @@ public sealed partial class BookApplicationSession
 		Guid[] entryIds = [];
 		if (songIds.Count > 0)
 		{
-			entryIds = [.. songIds.Select(_ => Guid.CreateVersion7())];
 			await this.MutateMetadataAsync(
 				(database, now) =>
 				{
-					HashSet<Guid> knownSongs = [.. database.Songs.Select(song => song.Id)];
-					if (songIds.Any(songId => !knownSongs.Contains(songId)))
-					{
-						throw new KeyNotFoundException("One or more songs no longer exist.");
-					}
-
-					Setlist setlist = database.Setlists.Single(item => item.Id == setlistId);
-					for (int index = 0; index < songIds.Count; index++)
-					{
-						setlist.Entries.Add(new SetlistEntry { Id = entryIds[index], SongId = songIds[index] });
-					}
-
-					setlist.Revision = NextRevision(setlist.Revision, deviceId, now);
+					entryIds = [.. SetlistMembership.AddSongs(database, setlistId, songIds, deviceId, now)];
 				},
 				deviceId,
 				cancellationToken).ConfigureAwait(false);
@@ -523,10 +518,11 @@ public sealed partial class BookApplicationSession
 				setting.CapoBehavior);
 			int keyTranspose = new InstrumentSettingsService(this).GetKeyTranspose(
 				song, instrument, transposeOffset + (entry?.TransposeSemitones ?? setting.TransposeSemitones));
-			AccidentalPreference spelling = setting.Spelling;
+			AccidentalPreference quickSpelling = TransposeChoice.GetSpelling(transposeOffset);
 			string cacheKey = System.Text.Json.JsonSerializer.Serialize(new
 			{
-				Book = database.Id, File = file.Id, file.ContentHash, file.ContentRevision, Profile = profile, Transpose = transpose, Spelling = spelling,
+				Book = database.Id, File = file.Id, file.ContentHash, file.ContentRevision, Profile = profile, Transpose = transpose,
+				setting.Spelling, quickSpelling,
 				BaseTranspose = transpose - transposeOffset, KeyTranspose = keyTranspose,
 			});
 			RenderedSong? rendered = this.renderedSongs.Get(cacheKey);
@@ -537,16 +533,17 @@ public sealed partial class BookApplicationSession
 				Key? declaredKey = Key.Find(document, DetectKey.MetadataOnly);
 				Key? key = declaredKey ?? Key.Find(document, DetectKey.FirstChord);
 				int effectiveKeyTranspose = declaredKey is null ? transpose : keyTranspose;
+				string? baseKey = null;
 				if (key is not null)
 				{
-					spelling = PerformanceTranspose.ResolveSpelling(key, spelling);
-					document = PerformanceTranspose.Transform(document, key, transpose, effectiveKeyTranspose, spelling);
+					AccidentalPreference baseSpelling = PerformanceTranspose.ResolveSpelling(key, setting.Spelling);
+					AccidentalPreference chartSpelling = quickSpelling == AccidentalPreference.Default ? baseSpelling : quickSpelling;
+					document = PerformanceTranspose.Transform(document, key, transpose, effectiveKeyTranspose, chartSpelling);
+					baseKey = Chord.Parse(key.Name).Transpose(checked((sbyte)(effectiveKeyTranspose - transposeOffset)), baseSpelling).Name;
 				}
 
 				cancellationToken.ThrowIfCancellationRequested();
 				string html = SongDisplaySettings.Render(document, profile);
-				string? baseKey = key is null ? null
-					: Chord.Parse(key.Name).Transpose(checked((sbyte)(effectiveKeyTranspose - transposeOffset)), spelling).Name;
 				rendered = new(html, baseKey);
 				this.renderedSongs.Put(cacheKey, rendered);
 			}
@@ -568,15 +565,11 @@ public sealed partial class BookApplicationSession
 
 			if (capoFret is int capo && capo > 0)
 			{
-				description.Add($"Capo {capo} ({setting.CapoBehavior switch
+				string? direction = setting.CapoBehavior switch
 				{
-					CapoBehavior.AffectsShownChords => "Down", CapoBehavior.RaiseShownChords => "Up", _ => "None",
-				}})");
-			}
-
-			if (file?.MediaKind == MediaKind.Pdf)
-			{
-				description.Add("PDF chords unchanged");
+					CapoBehavior.AffectsShownChords => "Down", CapoBehavior.RaiseShownChords => "Up", _ => null,
+				};
+				description.Add(direction is null ? $"Capo {capo}" : $"Capo {capo} ({direction})");
 			}
 		}
 
@@ -830,7 +823,7 @@ public sealed partial class BookApplicationSession
 		foreach (SongFile file in files)
 		{
 			active += !file.IsArchived && file.RecoveryVersion is null ? 1 : 0;
-			archived += file.IsArchived ? 1 : 0;
+			archived += file.IsArchived && file.RecoveryVersion is null ? 1 : 0;
 			recovery += file.RecoveryVersion is not null ? 1 : 0;
 		}
 

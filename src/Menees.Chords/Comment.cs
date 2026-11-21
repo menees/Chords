@@ -76,7 +76,7 @@ public sealed class Comment : TextEntry
 			else if (lexer.Token.Text[0] == '(')
 			{
 				string line = lexer.ReadToEnd(skipTrailingWhiteSpace: true);
-				if (line[^1] == ')')
+				if (line[^1] == ')' && !ChordProLyricLine.HasBracketedChord(line))
 				{
 					result = Split(line, '(', ')');
 				}

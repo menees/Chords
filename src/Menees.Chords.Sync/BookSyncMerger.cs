@@ -276,7 +276,9 @@ public sealed class BookSyncMerger
 		SongFile recovery = SyncEntityFingerprint.Clone(loser);
 		recovery.Id = id;
 		recovery.RelativePath = PortableManagedFileName.Create(
-			"Recovered " + Path.GetFileNameWithoutExtension(loser.RelativePath), id, Path.GetExtension(loser.RelativePath));
+			RecoveryVersionProvenance.FileNamePrefix + Path.GetFileNameWithoutExtension(BookSyncChanges.SheetName(loser)),
+			id,
+			Path.GetExtension(loser.RelativePath));
 		recovery.IsArchived = true;
 		recovery.DisplayPriority = int.MaxValue;
 		recovery.RecoveryVersion = new() { OriginalConflictingFileId = loser.Id, WinningFileId = winner.Id, RecoveredFromSyncUtc = this.now };

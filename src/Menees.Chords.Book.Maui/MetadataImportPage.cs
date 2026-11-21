@@ -17,7 +17,7 @@ public sealed partial class MetadataImportPage : ContentPage
 	private readonly TaskCompletionSource<string?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
 	private readonly Label diff = new() { FontFamily = "Consolas" };
 	private readonly Label status = new();
-	private readonly FluentIconButton apply = new() { Icon = "ArrowImport", Description = "Apply to Buffer" };
+	private readonly FluentIconButton apply = new() { Icon = "ArrowDownload", Description = "Apply to Text" };
 
 	#endregion
 
@@ -26,7 +26,7 @@ public sealed partial class MetadataImportPage : ContentPage
 	public MetadataImportPage(MetadataDirectiveImport import)
 	{
 		this.import = import;
-		this.Title = "Import Metadata as ChordPro Directives";
+		this.Title = "Write Song Details to Text";
 		const int Spacing = 8;
 		const int DiffRow = 3;
 		const int ActionRow = 4;
@@ -38,13 +38,13 @@ public sealed partial class MetadataImportPage : ContentPage
 		};
 		layout.Add(new Label
 		{
-			Text = "Choose metadata to add or update. Review the exact text changes below. Only the editor buffer changes; Save writes the song. "
+			Text = "Choose song details to add or update in the text. Review the changes below. Save in the song editor commits these changes. "
 				+ "For duplicates, choose a line explicitly. Other occurrences remain untouched. Conditional/structured directives must be edited manually.",
 		});
 		VerticalStackLayout fields = new() { Spacing = Spacing };
 		if (import.Proposals.Count == 0)
 		{
-			fields.Children.Add(new Label { Text = "No metadata changes to import." });
+			fields.Children.Add(new Label { Text = "The song text already matches these details." });
 		}
 
 		foreach (MetadataDirectiveProposal proposal in import.Proposals)
@@ -53,7 +53,7 @@ public sealed partial class MetadataImportPage : ContentPage
 			{
 				IsChecked = proposal.Occurrences.Count == 0 || (proposal.Occurrences.Count == 1 && proposal.Occurrences[0].CanReplace),
 			};
-			SemanticProperties.SetDescription(selected, "Import " + proposal.Name);
+			SemanticProperties.SetDescription(selected, "Write " + proposal.Name);
 			Picker? target = null;
 			Grid row = new() { ColumnDefinitions = { new(GridLength.Auto), new(GridLength.Star), new(GridLength.Star) }, ColumnSpacing = Spacing };
 			row.Add(selected);
