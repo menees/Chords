@@ -47,10 +47,10 @@ public partial class MainPage : ContentPage
 	private IReadOnlyList<SetlistRow> allSetlists = [];
 	private IReadOnlyList<SongRow> allSongs = [];
 	private Guid? bulkTargetSetlistId;
-	private IReadOnlyList<SetlistGroup> setlistGroups = [];
+	private SetlistGroup[] setlistGroups = [];
 	private SetlistRow? currentSetlist;
 	private IReadOnlyList<SongRow> visibleSongs = [];
-	private IReadOnlyList<SetlistRow> visibleSetlists = [];
+	private SetlistRow[] visibleSetlists = [];
 	private bool bookMutationInProgress;
 	private int currentSongIndex = -1;
 	private bool editingSetlist;
@@ -92,7 +92,7 @@ public partial class MainPage : ContentPage
 		WindowsSearchClear.Configure(this.SongSearch);
 		WindowsSearchClear.Configure(this.SetlistSearch);
 		string[] songActions = ["Manage Sheets", "Display Settings", "Instrument Settings"];
-		this.PerformanceSongButton.MenuItems = [.. songActions
+		this.PerformanceSongButton.MenuItems = (FluentMenuItem[])[.. songActions
 			.Select(action => new FluentMenuItem(action, async () =>
 			{
 				if (this.currentSongIndex >= 0 && this.currentSongIndex < this.performanceSongs.Count)
@@ -450,8 +450,8 @@ public partial class MainPage : ContentPage
 
 	private async void HandleAddSelectedSongsClicked(object? sender, EventArgs e)
 	{
-		IReadOnlyList<SongRow> selected = [.. this.visibleSongs.Where(song => song.IsSelected)];
-		if (selected.Count > 0)
+		SongRow[] selected = [.. this.visibleSongs.Where(song => song.IsSelected)];
+		if (selected.Length > 0)
 		{
 			await this.RunBookMutationAsync(async () =>
 			{
@@ -475,7 +475,7 @@ public partial class MainPage : ContentPage
 					this.RefreshSetlists(target.Id);
 					this.ShowManagementTab(showSetlists: true);
 					this.OpenSetlist(target.Id);
-					this.Status.Text = $"Added {selected.Count:N0} song(s) to {target.Name}.";
+					this.Status.Text = $"Added {selected.Length:N0} song(s) to {target.Name}.";
 				}
 				else
 				{
@@ -604,10 +604,10 @@ public partial class MainPage : ContentPage
 		{
 			int index = this.FindSetlistEntryIndex(selected.EntryId);
 			this.performanceSetlistId = setlist.Id;
-			this.performanceEntryIds = [.. this.selectedSetlistEntries.Select(entry => entry.EntryId)];
+			this.performanceEntryIds = (Guid[])[.. this.selectedSetlistEntries.Select(entry => entry.EntryId)];
 			await this.ShowSongAsync(
 				selected.Song,
-				[.. this.selectedSetlistEntries.Select(entry => entry.Song)],
+				(SongRow[])[.. this.selectedSetlistEntries.Select(entry => entry.Song)],
 				index,
 				setlist.Name).ConfigureAwait(true);
 		}
@@ -641,7 +641,7 @@ public partial class MainPage : ContentPage
 			{
 				SongRow song = this.performanceSongs[this.currentSongIndex];
 				SetlistRow? target = await this.ChooseSetlistAsync().ConfigureAwait(true);
-				if (target is not null && await SetlistAddition.ConfirmAsync(this, this.session, target, [song.Id]).ConfigureAwait(true))
+				if (target is not null && await SetlistAddition.ConfirmAsync(this, this.session, target, (Guid[])[song.Id]).ConfigureAwait(true))
 				{
 					_ = await this.session.AddSongToSetlistAsync(target.Id, song.Id).ConfigureAwait(true);
 					this.RefreshSetlists(target.Id);
@@ -852,10 +852,10 @@ public partial class MainPage : ContentPage
 		}
 
 		SongBrowserProfile.Mark("sort complete");
-		IReadOnlyList<SongGroup> groups = this.CreateSongGroups(tab, grouping);
+		SongGroup[] groups = this.CreateSongGroups(tab, grouping);
 		if (grouping is not null && tab != RecentTabIndex)
 		{
-			this.visibleSongs = [.. groups.SelectMany(group => group).DistinctBy(song => song.Id)];
+			this.visibleSongs = (SongRow[])[.. groups.SelectMany(group => group).DistinctBy(song => song.Id)];
 		}
 
 		SongBrowserProfile.Mark("grouping complete");
@@ -877,9 +877,9 @@ public partial class MainPage : ContentPage
 		SongBrowserProfile.Mark("jump controls and status complete");
 	}
 
-	private IReadOnlyList<SongGroup> CreateSongGroups(int tab, string? grouping)
+	private SongGroup[] CreateSongGroups(int tab, string? grouping)
 	{
-		IReadOnlyList<SongGroup> groups = [];
+		SongGroup[] groups = [];
 		if (tab == RecentTabIndex)
 		{
 			groups = this.visibleSongs.Count == 0 ? [] : [new SongGroup("Recently opened or imported", this.visibleSongs)];
@@ -894,7 +894,8 @@ public partial class MainPage : ContentPage
 		else if (grouping is not null)
 		{
 			Dictionary<Guid, SongRow> rows = this.visibleSongs.ToDictionary(song => song.Id);
-			groups = [.. this.session.GroupSongs([.. this.visibleSongs.Select(song => song.Id)], grouping)
+			Guid[] songIds = [.. this.visibleSongs.Select(song => song.Id)];
+			groups = [.. this.session.GroupSongs(songIds, grouping)
 				.Select(group => new SongGroup(group.Name, group.SongIds.Select(id => rows[id])))];
 		}
 
@@ -947,10 +948,10 @@ public partial class MainPage : ContentPage
 		}
 
 		this.SetlistHeader.SizeToContent(fields, GetSetlistColumnContent(this.visibleSetlists), this.catalogTextMeasure);
-		this.SetlistHeader.IsVisible = this.visibleSetlists.Count > 0;
+		this.SetlistHeader.IsVisible = this.visibleSetlists.Length > 0;
 		this.SetlistList.ItemsSource = this.setlistGroups;
 		this.RefreshSetlistJumpLetters();
-		this.Status.Text = $"Showing {this.visibleSetlists.Count:N0} of {this.allSetlists.Count:N0} setlists.";
+		this.Status.Text = $"Showing {this.visibleSetlists.Length:N0} of {this.allSetlists.Count:N0} setlists.";
 	}
 
 	private void BeginSongSelection(Guid? targetSetlistId) => this.BeginSongSelectionCore(targetSetlistId, preserveSelection: false);

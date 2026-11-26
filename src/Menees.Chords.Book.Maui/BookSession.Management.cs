@@ -76,7 +76,8 @@ public sealed partial class BookSession
 		}
 
 		Dictionary<Guid, SongRow> rows = songs.ToDictionary(song => song.Id);
-		return [.. this.application.SortSongs([.. songs.Select(song => song.Id)], field, descending, accessTimes).Select(id => rows[id])];
+		Guid[] songIds = [.. songs.Select(song => song.Id)];
+		return (SongRow[])[.. this.application.SortSongs(songIds, field, descending, accessTimes).Select(id => rows[id])];
 	}
 
 	public IReadOnlyList<CustomTabCatalogItem> GetCustomTabs() => this.application.GetCustomTabs();
@@ -153,7 +154,7 @@ public sealed partial class BookSession
 			() => this.application.ImportSongFilesAsync(songId, paths, this.DeviceId, cancellationToken), cancellationToken).ConfigureAwait(true);
 		if (count > 0)
 		{
-			this.RecordImportedSongs(bookId, [songId]);
+			this.RecordImportedSongs(bookId, (Guid[])[songId]);
 		}
 
 		return count;

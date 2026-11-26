@@ -70,7 +70,7 @@ public static class BookImportService
 		}
 
 		byte[] bytes = new UTF8Encoding(false, true).GetBytes(text);
-		SongFileAnalysis analysis = SongFileAnalyzer.Analyze(bytes, "New Song.txt");
+		SongFileAnalysis analysis = SongFileAnalyzer.Analyze(bytes, "New Song", out bool hasChordProSyntax);
 		if (analysis.MediaKind != MediaKind.Text || analysis.SourceFormat == SourceFormat.OpenSongXml)
 		{
 			throw new InvalidOperationException("Paste ChordPro, chord-over-text, or mixed song text. Import PDF and OpenSong files instead.");
@@ -82,8 +82,9 @@ public static class BookImportService
 		string[] catalogArtists = [.. artists.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value.Trim())];
 		string[] catalogTags = [.. tags.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value.Trim())];
 
+		string sourceName = hasChordProSyntax ? "New Song.cho" : "New Song.txt";
 		Task<PendingImport> Read() => Task.FromResult(new PendingImport(
-			"New Song.txt", new MemoryStream(bytes, writable: false), SongFileAnalyzer.Hash(bytes), analysis));
+			sourceName, new MemoryStream(bytes, writable: false), SongFileAnalyzer.Hash(bytes), analysis));
 		void Initialize(Song song)
 		{
 			song.Title = catalogTitle.Trim();

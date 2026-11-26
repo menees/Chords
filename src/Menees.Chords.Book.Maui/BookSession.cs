@@ -72,7 +72,7 @@ public sealed partial class BookSession : IDisposable
 	public Guid DeviceId { get; }
 
 	public static IReadOnlyList<RecentBook> GetRecentBooks()
-		=> [.. LoadRecentBooks().Where(book => File.Exists(Path.Combine(book.Path, DatabaseFileName)))];
+		=> (RecentBook[])[.. LoadRecentBooks().Where(book => File.Exists(Path.Combine(book.Path, DatabaseFileName)))];
 
 	public void Dispose() => this.store?.Dispose();
 
@@ -198,41 +198,32 @@ public sealed partial class BookSession : IDisposable
 
 	public IReadOnlyList<SongRow> SearchSongs(string? query, bool includeArchived, bool useLegacySyntax = false)
 	{
-		return
-		[
-			.. this.application.Search(query, includeArchived, useLegacySyntax)
-				.Select(song => this.songRows.GetValue(song, static item => new(item))),
-		];
+		return (SongRow[])[.. this.application.Search(query, includeArchived, useLegacySyntax)
+			.Select(song => this.songRows.GetValue(song, static item => new(item)))];
 	}
 
 	public IReadOnlyList<SetlistRow> GetSetlists(bool includeArchived = false)
-		=>
-		[
-			.. this.application.GetSetlists(includeArchived).Select(setlist => new SetlistRow(
-				setlist.Id,
-				setlist.Name,
-				setlist.Date,
-				setlist.Notes,
-				setlist.EntryCount,
-				setlist.KnownDurationCount,
-				setlist.TotalDurationSeconds,
-				setlist.IsArchived)),
-		];
+		=> (SetlistRow[])[.. this.application.GetSetlists(includeArchived).Select(setlist => new SetlistRow(
+			setlist.Id,
+			setlist.Name,
+			setlist.Date,
+			setlist.Notes,
+			setlist.EntryCount,
+			setlist.KnownDurationCount,
+			setlist.TotalDurationSeconds,
+			setlist.IsArchived))];
 
 	public IReadOnlyList<SetlistEntryRow> GetSetlistEntries(Guid setlistId, bool isEditing = false, SetlistEdit? draft = null)
 	{
 		IReadOnlyList<SetlistEntryCatalogItem> entries = this.application.GetSetlistEntries(setlistId, draft);
-		return
-		[
-			.. entries.Select((entry, index) => new SetlistEntryRow(
-				entry.EntryId,
-				new SongRow(entry.Song),
-				index + 1,
-				isEditing,
-				index > 0,
-				index + 1 < entries.Count,
-				entry.Details)),
-		];
+		return (SetlistEntryRow[])[.. entries.Select((entry, index) => new SetlistEntryRow(
+			entry.EntryId,
+			new SongRow(entry.Song),
+			index + 1,
+			isEditing,
+			index > 0,
+			index + 1 < entries.Count,
+			entry.Details))];
 	}
 
 	public Task<Guid> CreateSetlistAsync(string name, CancellationToken cancellationToken = default)

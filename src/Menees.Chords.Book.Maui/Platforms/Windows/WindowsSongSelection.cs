@@ -140,7 +140,7 @@ internal sealed class WindowsSongSelection
 			{
 				if ((modifiers & VirtualKeyModifiers.Control) != 0 && !this.selecting)
 				{
-					this.choose([song]);
+					this.choose((SongRow[])[song]);
 				}
 
 				this.anchor = this.selecting ? item : null;

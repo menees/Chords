@@ -152,7 +152,7 @@ internal sealed partial class WindowsOneDriveConnection : ICloudSyncConnection
 			}
 		}
 
-		return [.. result.OrderBy(book => book.Name, StringComparer.CurrentCultureIgnoreCase)];
+		return (CloudBookChoice[])[.. result.OrderBy(book => book.Name, StringComparer.CurrentCultureIgnoreCase)];
 	}
 
 	public ICloudReplica OpenFolder(string folderId) => this.CreateTransport(folderId);

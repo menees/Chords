@@ -52,11 +52,12 @@ public sealed partial class SongEditorPage : ContentPage
 		this.InitializeComponent();
 		this.metadataEditor.Load(original);
 		this.songDetails.IsVisible = original.SongId != Guid.Empty;
-		this.convertButton.MenuItems =
+		FluentMenuItem[] conversionItems =
 		[
 			new("Convert To ChordPro", () => this.HandleConvertChordPro(this, EventArgs.Empty)),
 			new("Convert To Chords Over Text", () => this.HandleConvertChordsOverText(this, EventArgs.Empty)),
 		];
+		this.convertButton.MenuItems = conversionItems;
 		this.Loaded += async (_, _) => await this.LoadSelectorsAsync().ConfigureAwait(true);
 		this.editorArea.IsVisible = original.Text is not null;
 		this.showPreview.IsEnabled = original.Text is not null;
@@ -353,7 +354,8 @@ public sealed partial class SongEditorPage : ContentPage
 				{
 					SetlistRow setlist = setlists[selected];
 					if (!this.selectedSetlists.Remove(setlist.Id)
-						&& await SetlistAddition.ConfirmAsync(this, this.session, setlist, [this.original.SongId], cancellationToken: this.lifetime.Token)
+						&& await SetlistAddition.ConfirmAsync(
+						this, this.session, setlist, (Guid[])[this.original.SongId], cancellationToken: this.lifetime.Token)
 							.ConfigureAwait(true))
 					{
 						this.selectedSetlists.Add(setlist.Id, setlist.Name);
@@ -367,7 +369,7 @@ public sealed partial class SongEditorPage : ContentPage
 		requireEditor: false).ConfigureAwait(true);
 
 	private SongEditMetadata GetMetadata()
-		=> this.metadataEditor.GetMetadata() with { AddToSetlists = [.. this.selectedSetlists.Keys] };
+		=> this.metadataEditor.GetMetadata() with { AddToSetlists = (Guid[])[.. this.selectedSetlists.Keys] };
 
 	private async void HandleExportMetadata(object? sender, EventArgs e)
 		=> await this.RunOperationAsync(async () =>

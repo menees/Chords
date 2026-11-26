@@ -19,7 +19,7 @@ public sealed partial class BookSession
 	{
 		this.EnsureRecentHistory();
 		Dictionary<Guid, SongRow> matches = this.SearchSongs(query, includeArchived).ToDictionary(song => song.Id);
-		return [.. this.history.SongIds.Where(matches.ContainsKey).Select(id => matches[id])];
+		return (SongRow[])[.. this.history.SongIds.Where(matches.ContainsKey).Select(id => matches[id])];
 	}
 
 	public DateTimeOffset? GetSongLastAccessed(Guid songId)

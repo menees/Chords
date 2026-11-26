@@ -31,7 +31,8 @@ internal sealed class PerformanceSessionStore
 			{
 				if (!ReferenceEquals(this.source, songs) || this.context?.BookId != bookId || this.context.SetlistId != setlistId)
 				{
-					PerformanceSessionContext next = new(Guid.NewGuid(), bookId, setlistId, [.. songs.Select(song => song.Id)], name);
+					Guid[] songIds = [.. songs.Select(song => song.Id)];
+					PerformanceSessionContext next = new(Guid.NewGuid(), bookId, setlistId, songIds, name);
 					string path = GetPath(bookId);
 					await Task.Run(
 						() =>

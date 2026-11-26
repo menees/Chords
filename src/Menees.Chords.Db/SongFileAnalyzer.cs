@@ -38,8 +38,17 @@ public static class SongFileAnalyzer
 
 	/// <summary>Analyzes a complete source file held in memory.</summary>
 	public static SongFileAnalysis Analyze(ReadOnlyMemory<byte> content, string sourceName)
+		=> Analyze(content, sourceName, out _);
+
+	#endregion
+
+	#region Internal Methods
+
+	/// <summary>Analyzes a source and reports whether it contains ChordPro syntax for naming newly authored sheets.</summary>
+	internal static SongFileAnalysis Analyze(ReadOnlyMemory<byte> content, string sourceName, out bool hasChordProSyntax)
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(sourceName);
+		hasChordProSyntax = false;
 		SongFileAnalysis result;
 		if (content.Span.StartsWith("%PDF-"u8))
 		{
@@ -84,7 +93,7 @@ public static class SongFileAnalyzer
 			result = new()
 			{
 				MediaKind = MediaKind.Text,
-				SourceFormat = openSong ? SourceFormat.OpenSongXml : DetectTextFormat(document),
+				SourceFormat = openSong ? SourceFormat.OpenSongXml : DetectTextFormat(document, out hasChordProSyntax),
 				TextEncoding = encoding.WebName,
 				ByteOrderMark = bom,
 				Title = title,
@@ -95,10 +104,6 @@ public static class SongFileAnalyzer
 
 		return result;
 	}
-
-	#endregion
-
-	#region Internal Methods
 
 	/// <summary>Rejects binary controls in a bounded prefix without rejecting a partial final Unicode character.</summary>
 	internal static void ValidateTextPrefix(ReadOnlySpan<byte> content)
@@ -188,17 +193,22 @@ public static class SongFileAnalyzer
 		}
 	}
 
-	private static SourceFormat DetectTextFormat(IEntryContainer container)
+	private static SourceFormat DetectTextFormat(IEntryContainer container, out bool hasChordProSyntax)
 	{
+		hasChordProSyntax = false;
 		bool chordPro = false;
 		bool chordOverText = false;
 		foreach (Entry entry in container.Entries)
 		{
 			chordPro |= entry is ChordProDirectiveLine or ChordProLyricLine;
 			chordOverText |= entry is ChordLine or ChordLyricPair;
+
+			// Remarks and standalone grids qualify for a ChordPro filename without changing the detected format of the lyrics.
+			hasChordProSyntax |= entry is ChordProRemarkLine or ChordProGridLine;
 			if (entry is IEntryContainer child && entry is not ChordLyricPair)
 			{
-				SourceFormat format = DetectTextFormat(child);
+				SourceFormat format = DetectTextFormat(child, out bool childHasChordProSyntax);
+				hasChordProSyntax |= childHasChordProSyntax;
 				chordPro |= format is SourceFormat.ChordPro or SourceFormat.Mixed;
 				chordOverText |= format is SourceFormat.ChordOverText or SourceFormat.Mixed;
 			}
@@ -209,6 +219,7 @@ public static class SongFileAnalyzer
 			}
 		}
 
+		hasChordProSyntax |= chordPro;
 		return (chordPro, chordOverText) switch
 		{
 			(true, true) => SourceFormat.Mixed,

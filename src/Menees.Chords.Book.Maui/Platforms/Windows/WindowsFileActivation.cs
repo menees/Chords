@@ -52,7 +52,7 @@ public sealed partial class WindowsFileActivation
 			}
 		}
 
-		return [.. paths.Distinct(StringComparer.OrdinalIgnoreCase)];
+		return (string[])[.. paths.Distinct(StringComparer.OrdinalIgnoreCase)];
 	}
 
 	public async Task<bool> StartAsync(Action<IReadOnlyList<string>> receive, CancellationToken cancellationToken = default)
@@ -104,7 +104,8 @@ public sealed partial class WindowsFileActivation
 	{
 		IReadOnlyList<string> paths = args.Data switch
 		{
-			global::Windows.ApplicationModel.Activation.IFileActivatedEventArgs files => [.. files.Files.Select(file => file.Path).Where(path => path.Length > 0)],
+			global::Windows.ApplicationModel.Activation.IFileActivatedEventArgs files
+				=> (string[])[.. files.Files.Select(file => file.Path).Where(path => path.Length > 0)],
 			global::Windows.ApplicationModel.Activation.ILaunchActivatedEventArgs launch => ParseCommandLine(launch.Arguments),
 			_ => [],
 		};

@@ -22,8 +22,8 @@ public sealed class TwoDeviceAuthoringTests
 	#region Public Methods
 
 	[TestMethod]
-	[DataRow(SongVersionChoice.KeepRight, "Alternate sheet.txt", 1)]
-	[DataRow(SongVersionChoice.KeepBoth, "Alternate sheet (2).txt", 0)]
+	[DataRow(SongVersionChoice.KeepRight, "Alternate sheet.cho", 1)]
+	[DataRow(SongVersionChoice.KeepBoth, "Alternate sheet (2).cho", 0)]
 	public async Task ActualEditorSavesRecoveryResolutionAndNextSyncConvergeAcrossTwoFilesystemBooks(
 		SongVersionChoice choice, string expectedName, int removed)
 	{
@@ -77,7 +77,7 @@ public sealed class TwoDeviceAuthoringTests
 			versions.ShouldContain("Music room\n[G]Exact\r\n");
 			appB.Database.SongFiles.Count.ShouldBe(2);
 			appB.Database.SongFiles.ShouldAllBe(file => file.SavedVersion == null);
-			comparison.Right.DisplayName.ShouldBe("Recovered Alternate sheet.txt");
+			comparison.Right.DisplayName.ShouldBe("Recovered Alternate sheet.cho");
 			await appB.ResolveSongVersionsAsync(comparison, choice, deviceB, token);
 			SongFile retained = appB.Database.SongFiles.Single(file => file.Id == recovered.Id);
 			retained.RecoveryVersion.ShouldBeNull();

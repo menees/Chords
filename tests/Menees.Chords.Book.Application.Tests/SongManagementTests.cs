@@ -22,10 +22,14 @@ public sealed class SongManagementTests
 	#region Public Methods
 
 	[TestMethod]
-	[DataRow("{title: Source title}\r\n[C]A new song\n", SourceFormat.ChordPro)]
-	[DataRow("C        G\r\nA new song\r\n", SourceFormat.ChordOverText)]
-	[DataRow("{title: Source title}\r\nC        G\r\nA new song\r\n", SourceFormat.Mixed)]
-	public async Task NewSongPreservesPastedSyntaxAndIndependentCatalogMetadata(string text, SourceFormat format)
+	[DataRow("[C]A new song\n", SourceFormat.ChordPro, ".cho")]
+	[DataRow("{title: Source title}\r\nA new song\n", SourceFormat.ChordPro, ".cho")]
+	[DataRow("C        G\r\nA new song\r\n", SourceFormat.ChordOverText, ".txt")]
+	[DataRow("{title: Source title}\r\nC        G\r\nA new song\r\n", SourceFormat.Mixed, ".cho")]
+	[DataRow("A new song with only lyrics\r\n", SourceFormat.Unknown, ".txt")]
+	[DataRow("| C | G |\r\n", SourceFormat.Unknown, ".cho")]
+	[DataRow("# Source note\r\nA new song\r\n", SourceFormat.Unknown, ".cho")]
+	public async Task NewSongPreservesPastedSyntaxAndIndependentCatalogMetadata(string text, SourceFormat format, string extension)
 	{
 		CancellationToken token = this.TestContext.CancellationToken;
 		var (session, store, location, device, existingSong) = await CreateAsync(token);
@@ -40,6 +44,7 @@ public sealed class SongManagementTests
 		SongFile file = session.Database.SongFiles.Single(item => item.SongId == id);
 		file.SourceFormat.ShouldBe(format);
 		file.RelativePath.ShouldStartWith("Catalog title");
+		Path.GetExtension(file.RelativePath).ShouldBe(extension);
 		using Stream stream = await store.OpenManagedAssetAsync(location, file.Id, token);
 		using MemoryStream bytes = new();
 		await stream.CopyToAsync(bytes, token);

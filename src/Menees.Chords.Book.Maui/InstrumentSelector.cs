@@ -32,7 +32,7 @@ public sealed partial class InstrumentSelector : ContentView
 		this.IsVisible = instruments.Count > 1;
 		this.button.Icon = current is null ? string.Empty : GetIcon(current);
 		this.button.Description = current is null ? "Instrument" : current.Name + " — next instrument";
-		this.button.MenuItems = [.. instruments.Select(profile => new FluentMenuItem(
+		this.button.MenuItems = (FluentMenuItem[])[.. instruments.Select(profile => new FluentMenuItem(
 			profile.Name, () => this.Select(profile.Id), Icon: GetIcon(profile)))];
 	}
 

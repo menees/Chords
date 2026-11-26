@@ -243,7 +243,7 @@ public partial class MainPage
 				SongRow song = this.allSongs.Single(item => item.Id == id);
 				this.performanceSetlistId = null;
 				this.performanceEntryIds = [];
-				await this.ShowSongAsync(song, [song], 0, null).ConfigureAwait(true);
+				await this.ShowSongAsync(song, (SongRow[])[song], 0, null).ConfigureAwait(true);
 			}
 		}).ConfigureAwait(true);
 
@@ -527,7 +527,7 @@ public partial class MainPage
 					"Cancel").ConfigureAwait(true);
 				if (confirmed)
 				{
-					await this.session.DeleteArchivedSongsAsync([.. ids]).ConfigureAwait(true);
+					await this.session.DeleteArchivedSongsAsync((Guid[])[.. ids]).ConfigureAwait(true);
 					this.RefreshCatalogAfterEdit($"Permanently deleted {selected.Length:N0} archived song(s).");
 				}
 			}).ConfigureAwait(true);
@@ -558,7 +558,7 @@ public partial class MainPage
 	{
 		if (this.editingSetlist && !this.bookMutationInProgress && this.setlistEdit is SetlistEdit draft)
 		{
-			draft.SetOrder([.. this.selectedSetlistEntries.Select(entry => entry.EntryId)]);
+			draft.SetOrder((Guid[])[.. this.selectedSetlistEntries.Select(entry => entry.EntryId)]);
 			this.RenumberSetlistEntries();
 		}
 	}
@@ -691,7 +691,7 @@ public partial class MainPage
 	{
 		SetlistEntryRow moved = this.selectedSetlistEntries.Single(entry => entry.EntryId == entryId);
 		this.selectedSetlistEntries.Move(this.selectedSetlistEntries.IndexOf(moved), position - 1);
-		this.setlistEdit!.SetOrder([.. this.selectedSetlistEntries.Select(entry => entry.EntryId)]);
+		this.setlistEdit!.SetOrder((Guid[])[.. this.selectedSetlistEntries.Select(entry => entry.EntryId)]);
 		this.RenumberSetlistEntries();
 		return Task.CompletedTask;
 	}
@@ -760,7 +760,7 @@ public partial class MainPage
 				SongRow song = this.session.SearchSongs(string.Empty, includeArchived: true).Single(item => item.Id == id);
 				this.performanceSetlistId = null;
 				this.performanceEntryIds = [];
-				await this.ShowSongAsync(song, [song], 0, "Opened file", sheetOverride: sheetId).ConfigureAwait(true);
+				await this.ShowSongAsync(song, (SongRow[])[song], 0, "Opened file", sheetOverride: sheetId).ConfigureAwait(true);
 			}
 		}
 #pragma warning disable CA1031 // File activation is a final UI boundary; failures must be visible without losing the current song/editor.
@@ -834,7 +834,7 @@ public partial class MainPage
 				if (performing)
 				{
 					Dictionary<Guid, SongRow> songs = this.allSongs.ToDictionary(song => song.Id);
-					this.performanceSongs = [.. this.performanceSongs.Select(song => songs[song.Id])];
+					this.performanceSongs = (SongRow[])[.. this.performanceSongs.Select(song => songs[song.Id])];
 					await this.ShowSongAsync(songs[songId], this.performanceSongs, this.currentSongIndex, this.performanceContextName).ConfigureAwait(true);
 				}
 			}

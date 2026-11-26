@@ -18,7 +18,7 @@ public sealed partial class ImportReviewPage : ContentPage
 	private readonly IReadOnlyList<string> paths;
 	private readonly TaskCompletionSource<string?> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
 	private BookImportReview? review;
-	private IReadOnlyList<ImportReviewRow> rows = [];
+	private ImportReviewRow[] rows = [];
 	private CancellationTokenSource? operation;
 	private bool synchronizing;
 	private bool loaded;
@@ -80,8 +80,12 @@ public sealed partial class ImportReviewPage : ContentPage
 
 	private void ShowReview()
 	{
-		this.rows = [.. this.review!.Items.Select(item => new ImportReviewRow(item)), .. this.review.Failures.Select(failure => new ImportReviewRow(failure))];
-		this.summary.Text = $"{this.rows.Count:N0} selected · "
+		this.rows =
+		[
+			.. this.review!.Items.Select(item => new ImportReviewRow(item)),
+			.. this.review.Failures.Select(failure => new ImportReviewRow(failure)),
+		];
+		this.summary.Text = $"{this.rows.Length:N0} selected · "
 			+ $"{this.rows.Count(row => row.Item?.Conflict == BookImportConflict.NewSong):N0} new · "
 			+ $"{this.rows.Count(row => row.Item?.Conflict == BookImportConflict.ExactDuplicate):N0} exact duplicates · "
 			+ $"{this.rows.Count(row => row.Item is BookImportItem item && IsConflict(item)):N0} possible conflicts · "
@@ -94,7 +98,7 @@ public sealed partial class ImportReviewPage : ContentPage
 
 	private void HandleFilterChanged(object? sender, EventArgs e)
 	{
-		IReadOnlyList<ImportReviewRow> visible = this.filter.SelectedIndex switch
+		ImportReviewRow[] visible = this.filter.SelectedIndex switch
 		{
 			0 => [.. this.rows.Where(row => row.Item is BookImportItem item && IsConflict(item))],
 			1 => [.. this.rows.Where(row => row.Item?.Conflict == BookImportConflict.NewSong)],
@@ -201,7 +205,7 @@ public sealed partial class ImportReviewPage : ContentPage
 			string? result = null;
 			await this.RunAsync(async token =>
 			{
-				IReadOnlyList<BookImportDecision> choices = [.. this.rows.Where(row => row.Item is not null).Select(row => row.Decision)];
+				BookImportDecision[] choices = [.. this.rows.Where(row => row.Item is not null).Select(row => row.Decision)];
 				IReadOnlyList<BookImportResult> added = await this.session.ApplyImportAsync(snapshot, choices, token).ConfigureAwait(true);
 				this.ImportedFiles = added;
 				HashSet<Guid> created = [.. this.rows.Where(row => row.Decision.Action == BookImportAction.ImportNewSong).Select(row => row.Item!.Id)];

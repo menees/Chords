@@ -25,7 +25,7 @@ public sealed class WindowsPicker : IWindowsPicker
 		InitializeWithWindow.Initialize(picker, GetWindowHandle());
 		IReadOnlyList<global::Windows.Storage.StorageFile> files = await picker.PickMultipleFilesAsync()
 			.AsTask(cancellationToken).ConfigureAwait(true);
-		return [.. files.Select(file => file.Path)];
+		return (string[])[.. files.Select(file => file.Path)];
 	}
 
 	public Task<string?> PickFolderAsync(CancellationToken cancellationToken)
