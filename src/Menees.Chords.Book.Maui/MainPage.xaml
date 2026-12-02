@@ -100,7 +100,8 @@
 				<Grid x:Name="SetlistOverview" RowDefinitions="Auto,*">
 					<Grid Padding="12,4" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
 						<Label x:Name="SetlistHeading" Text="Setlists" FontAttributes="Bold" FontSize="20" VerticalOptions="Center" />
-						<SearchBar x:Name="SetlistSearch" Grid.Column="1" Placeholder="Search setlist names, dates, and notes" TextChanged="HandleSetlistSearchTextChanged" />
+						<SearchBar x:Name="SetlistSearch" Grid.Column="1" Placeholder="Search setlist names, dates, and notes" TextChanged="HandleSetlistSearchTextChanged"
+							Text="{Binding Text, Source={x:Reference SongSearch}, Mode=TwoWay, x:DataType=SearchBar}" />
 						<local:ArchiveToggle x:Name="ShowArchivedSetlists" Grid.Column="2" CheckedChanged="HandleShowArchivedSetlistsChanged" />
 						<local:FluentIconButton Grid.Column="3" Icon="LayerDiagonal" Description="New Setlist" Clicked="HandleNewSetlistClicked" />
 					</Grid>

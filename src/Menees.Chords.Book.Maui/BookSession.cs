@@ -196,10 +196,11 @@ public sealed partial class BookSession : IDisposable
 		return results.Count;
 	}
 
-	public IReadOnlyList<SongRow> SearchSongs(string? query, bool includeArchived, bool useLegacySyntax = false)
+	public IReadOnlyList<SongRow> SearchSongs(string? query, bool includeArchived, CustomTabCatalogItem? savedTab = null)
 	{
-		return (SongRow[])[.. this.application.Search(query, includeArchived, useLegacySyntax)
-			.Select(song => this.songRows.GetValue(song, static item => new(item)))];
+		IReadOnlyList<SongCatalogItem> matches = savedTab is null ? this.application.Search(query, includeArchived)
+			: this.application.SearchSavedTab(savedTab, query, includeArchived);
+		return (SongRow[])[.. matches.Select(song => this.songRows.GetValue(song, static item => new(item)))];
 	}
 
 	public IReadOnlyList<SetlistRow> GetSetlists(bool includeArchived = false)

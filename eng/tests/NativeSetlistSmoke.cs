@@ -167,6 +167,7 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 		NativeKeyboardSmoke.Attach(navigation);
 		window.Page = navigation;
 		await WaitAsync(() => page.FindByName<Label>("Status").Text.StartsWith("Ready"));
+		await NativeViewSortSmoke.VerifySharedFilterAsync(page, session, app, store, location);
 		Call(page, "ShowManagementTab", true, false);
 		Call(page, "HandleNewSetlistClicked", null, EventArgs.Empty);
 		var mainRoot = (NativeElement)page.Handler!.PlatformView!;

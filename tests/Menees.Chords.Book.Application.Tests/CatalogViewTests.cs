@@ -172,11 +172,16 @@ public sealed class CatalogViewTests
 		legacy.UseLegacySearchSyntax.ShouldBeTrue();
 		legacy.Search.ShouldBe(Legacy);
 		session.Search(legacy.Search, includeArchived: false, legacy.UseLegacySearchSyntax).Single().Id.ShouldBe(literal);
+		session.SearchSavedTab(legacy, "title:Encore").Single().Id.ShouldBe(literal);
 		CustomTabCatalogItem boolean = session.GetCustomTabs().Single(tab => tab.Id == booleanId);
 		boolean.IsSupported.ShouldBeTrue();
 		boolean.UseLegacySearchSyntax.ShouldBeFalse();
 		boolean.Search.ShouldBe(Query);
-		session.Search(boolean.Search).Single().Id.ShouldBe(song);
+		session.SearchSavedTab(boolean, query: null).Single().Id.ShouldBe(song);
+		session.SearchSavedTab(boolean, "title:Encore OR title:Roll").Single().Id.ShouldBe(song);
+		session.SearchSavedTab(boolean, "title:Encore").ShouldBeEmpty();
+		session.SearchSavedTab(boolean, boolean.Search).Single().Id.ShouldBe(song);
+		session.SearchSavedTab(boolean with { Search = "title:Rock" }, query: null).Single().Id.ShouldBe(literal);
 
 		string before = await store.ReadDatabaseJsonAsync(location, token);
 		await Should.ThrowAsync<FormatException>(() => session.SaveCustomTabAsync(booleanId, "Boolean", "title:Roll OR", null, device, token));

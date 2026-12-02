@@ -113,8 +113,8 @@ internal static class NativeViewSortSmoke
 				Call(page, "RefreshCustomTabs", tabId);
 				Check(page.FindByName<CollectionView>("SongList").IsGrouped && Visible(page).SequenceEqual(new[] { zulu.Id, alpha.Id }),
 					"Saved tab did not use the grouping and order from Edit Tab");
-				Check(page.FindByName<SearchBar>("SongSearch").Text == "title:Zulu OR title:Alpha",
-					"Saved tab did not restore the Boolean filter");
+				Check(string.IsNullOrEmpty(page.FindByName<SearchBar>("SongSearch").Text),
+					"Saved tab replaced the live filter with its Boolean query");
 			}
 			finally
 			{
@@ -132,6 +132,55 @@ internal static class NativeViewSortSmoke
 			Preferences.Default.Remove("ChordBook.SongAccessTimes." + bookId.ToString("D"));
 		}
 		Program.Trace("Native view dates, per-view persistence, cancel/default, history reload and unchanged catalog passed");
+	}
+
+	internal static async Task VerifySharedFilterAsync(MainPage page, BookSession session, BookApplicationSession app, FileSystemBookStore store, BookLocation book)
+	{
+		Program.Trace("Verify the shared filter across Songs, Setlists, Recent, and a saved tab");
+		var tabs = page.FindByName<BookTabs>("ManagementTabs");
+		var songs = page.FindByName<SearchBar>("SongSearch");
+		var setlists = page.FindByName<SearchBar>("SetlistSearch");
+		Guid alpha = app.Database!.Songs.Single(song => song.Title == "Alpha").Id;
+		Guid zulu = app.Database.Songs.Single(song => song.Title == "Zulu").Id;
+		Guid tab = await session.SaveCustomTabAsync(new(null, "Alpha only", "title:Alpha", null));
+		try
+		{
+			string before = await store.ReadDatabaseJsonAsync(book);
+			songs.Text = "Zulu";
+			Check(Visible(page).SequenceEqual(new[] { zulu }), "Songs did not apply its live filter");
+			tabs.SelectedIndex = 1;
+			Check(setlists.Text == "Zulu" && ((SetlistRow[])Field(page, "visibleSetlists")!).Length == 0,
+				"Setlists did not inherit and apply the live filter");
+			setlists.Text = "Practice";
+			Check(((SetlistRow[])Field(page, "visibleSetlists")!).Single().Name == "Practice", "Setlists did not apply its edited filter");
+			tabs.SelectedIndex = 2;
+			Check(songs.Text == "Practice" && !Visible(page).Any(), "Recent did not inherit the text edited on Setlists");
+			Call(page, "RefreshCustomTabs", tab);
+			Check(songs.Text == "Practice" && !Visible(page).Any(), "The saved tab replaced the live filter or skipped its effect");
+			songs.Text = "title:Zulu OR title:Alpha";
+			Check(Visible(page).SequenceEqual(new[] { alpha }), "The live Boolean filter escaped the saved tab's filter");
+			tabs.SelectedIndex = 0;
+			Check(songs.Text == "title:Zulu OR title:Alpha" && Visible(page).SequenceEqual(new[] { alpha, zulu }),
+				"Returning to Songs did not preserve the live filter or restore its scope");
+			songs.Text = "(title:Zulu OR";
+			Check(Visible(page).SequenceEqual(new[] { alpha, zulu }), "An incomplete query dropped the current view's results");
+			Call(page, "RefreshCustomTabs", tab);
+			Check(!Visible(page).Any() && page.FindByName<Label>("Status").Text.Contains("parentheses"),
+				"The saved tab displayed another tab's results for an invalid live filter");
+			songs.Text = string.Empty;
+			Check(Visible(page).SequenceEqual(new[] { alpha }), "Clearing the live filter removed the saved filter");
+			Check(string.IsNullOrEmpty(setlists.Text) && await store.ReadDatabaseJsonAsync(book) == before,
+				"Clearing the live filter failed to propagate or changed the saved definition");
+		}
+		finally
+		{
+			tabs.SelectedIndex = 0;
+			songs.Text = string.Empty;
+			await app.DeleteCustomTabAsync(tab, session.DeviceId);
+			Call(page, "RefreshCustomTabs", (object?)null);
+		}
+
+		Program.Trace("Shared tab filter, saved query intersection and unchanged catalog passed");
 	}
 
 	internal static async Task VerifySearchHelpAsync(Microsoft.Maui.Controls.Page page)

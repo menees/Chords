@@ -57,7 +57,8 @@ internal static class WindowsSearchHelpDialog
 			"Use true or false with archived, display, metronome, multiple, recovery, and archivedfiles. Enable Show Archived to include archived songs.");
 		AddSection(
 			"Save a search",
-			"Choose New Tab from Song Views to save the current search.",
+			"Choose New Tab from Song Views to save the current search. The search box narrows that saved search when you open the tab.",
+			"The text in the search box follows you between tabs. Setlists matches that text against setlist names, dates, and notes.",
 			"Existing saved searches keep their original interpretation until you change their saved filter.");
 		sections.Children.Add(new HyperlinkButton
 		{

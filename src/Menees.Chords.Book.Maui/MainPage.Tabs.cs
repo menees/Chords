@@ -89,18 +89,15 @@ public partial class MainPage
 			else if (action is "New Tab…" or "Edit Tab…")
 			{
 				CustomTabEdit initial = CustomTabEdit.Create(this.SongSearch.Text ?? string.Empty, action == "Edit Tab…" ? current : null);
-				CustomTabEdit? saved = null;
-				Guid? id = await WindowsSavedTabDialog.ShowAsync(this, initial, async (draft, token) =>
+				Guid? id = await WindowsSavedTabDialog.ShowAsync(this, initial, this.session.SaveCustomTabAsync).ConfigureAwait(true);
+				if (id is Guid selectedId)
 				{
-					Guid result = await this.session.SaveCustomTabAsync(draft, token).ConfigureAwait(true);
-					saved = draft;
-					return result;
-				}).ConfigureAwait(true);
-				if (id is Guid selectedId && saved is not null)
-				{
+					int previousIndex = this.ManagementTabs.SelectedIndex;
 					this.RefreshCustomTabs(selectedId);
-					this.SongSearch.Text = saved.Search;
-					this.ApplyFilter(saved.Search);
+					if (this.ManagementTabs.SelectedIndex == previousIndex)
+					{
+						this.ApplyFilterCore(this.SongSearch.Text, preserveScroll: false, clearOnError: true);
+					}
 				}
 			}
 		}).ConfigureAwait(true);

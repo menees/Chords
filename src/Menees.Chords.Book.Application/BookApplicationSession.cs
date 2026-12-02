@@ -32,6 +32,7 @@ public sealed partial class BookApplicationSession
 	private IBookStore? store;
 	private BookLocation? location;
 	private BookSearchIndex? searchIndex;
+	private ParsedSavedSearch? parsedSavedSearch;
 	private BookMetadataValueIndex? metadataValueIndex;
 	private BookGroupingIndex? groupingIndex;
 	private Dictionary<Guid, SongCatalogItem>? catalogItems;
@@ -132,20 +133,25 @@ public sealed partial class BookApplicationSession
 
 	/// <summary>Searches the current catalog, optionally using the original saved-search grammar.</summary>
 	public IReadOnlyList<SongCatalogItem> Search(string? query, bool includeArchived, bool useLegacySyntax)
+		=> this.SearchCatalog(ParseSearch(query, useLegacySyntax), includeArchived);
+
+	/// <summary>Searches within a saved tab using its stored filter and the current browser filter.</summary>
+	public IReadOnlyList<SongCatalogItem> SearchSavedTab(CustomTabCatalogItem tab, string? query, bool includeArchived = false)
 	{
-		BookSearchIndex index = this.searchIndex ?? throw new InvalidOperationException("The search index is unavailable.");
-		Dictionary<Guid, SongCatalogItem> items = this.catalogItems
-			?? throw new InvalidOperationException("The catalog is unavailable.");
-		query ??= string.Empty;
-		BookSearchQuery.Expression? expression = !useLegacySyntax && BookSearchQuery.UsesBooleanSyntax(query)
-			? BookBooleanSearch.Parse(query)
-			: BookSearchQuery.Parse(query);
-		return
-		[
-			.. index.Search(expression)
-				.Select(hit => items[hit.SongId])
-				.Where(song => includeArchived || !song.IsArchived),
-		];
+		ArgumentNullException.ThrowIfNull(tab);
+		ParsedSavedSearch? cached = this.parsedSavedSearch;
+		if (cached is null || cached.Text != tab.Search || cached.UseLegacySyntax != tab.UseLegacySearchSyntax)
+		{
+			cached = new(tab.Search, tab.UseLegacySearchSyntax, ParseSearch(tab.Search, tab.UseLegacySearchSyntax));
+			this.parsedSavedSearch = cached;
+		}
+
+		BookSearchQuery.Expression? saved = cached.Expression;
+		BookSearchQuery.Expression? current = !tab.UseLegacySearchSyntax && query == tab.Search
+			? null : ParseSearch(query, useLegacySyntax: false);
+		BookSearchQuery.Expression? combined = saved is null ? current
+			: current is null ? saved : new BookSearchQuery.Group([saved, current], Any: false);
+		return this.SearchCatalog(combined, includeArchived);
 	}
 
 	/// <summary>Gets the current book's setlists in user-facing order.</summary>
@@ -648,6 +654,12 @@ public sealed partial class BookApplicationSession
 
 	#region Private Methods
 
+	private static BookSearchQuery.Expression? ParseSearch(string? query, bool useLegacySyntax)
+	{
+		query ??= string.Empty;
+		return !useLegacySyntax && BookSearchQuery.UsesBooleanSyntax(query) ? BookBooleanSearch.Parse(query) : BookSearchQuery.Parse(query);
+	}
+
 	private static SongCatalogItem CreateCatalogItem(Song song, int active, int archived, int recovery)
 	{
 		List<string> parts = [];
@@ -830,6 +842,19 @@ public sealed partial class BookApplicationSession
 		return (active, archived, recovery);
 	}
 
+	private IReadOnlyList<SongCatalogItem> SearchCatalog(BookSearchQuery.Expression? expression, bool includeArchived)
+	{
+		BookSearchIndex index = this.searchIndex ?? throw new InvalidOperationException("The search index is unavailable.");
+		Dictionary<Guid, SongCatalogItem> items = this.catalogItems
+			?? throw new InvalidOperationException("The catalog is unavailable.");
+		return
+		[
+			.. index.Search(expression)
+				.Select(hit => items[hit.SongId])
+				.Where(song => includeArchived || !song.IsArchived),
+		];
+	}
+
 	private SongFile? SelectPresentationFile(Guid songId, Guid? instrumentFile, Guid? entryFile, Guid? explicitFile)
 	{
 		SongFile[] active = [.. this.GetOrderedSongFiles(songId).Where(file => !file.IsArchived && file.RecoveryVersion is null)];
@@ -875,6 +900,7 @@ public sealed partial class BookApplicationSession
 		this.Database = database;
 		this.groupingIndex = null;
 		this.metadataValueIndex = null;
+		this.parsedSavedSearch = null;
 		this.instrumentSettings = database.SongInstrumentSettings.ToDictionary(item => (item.SongId, item.InstrumentProfileId));
 		this.searchIndex = new(database);
 		this.catalogItems = database.Songs.ToDictionary(
@@ -885,6 +911,12 @@ public sealed partial class BookApplicationSession
 				return CreateCatalogItem(song, active, archived, recovery);
 			});
 	}
+
+	#endregion
+
+	#region Private Types
+
+	private sealed record ParsedSavedSearch(string Text, bool UseLegacySyntax, BookSearchQuery.Expression? Expression);
 
 	#endregion
 }

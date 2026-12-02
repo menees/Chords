@@ -20,6 +20,7 @@ public partial class MainPage : ContentPage
 
 	private const double JumpButtonHeight = 27;
 	private const double JumpButtonFontSize = 12;
+	private const int SetlistsTabIndex = 1;
 	private const int RecentTabIndex = 2;
 	private const int ArtistsTabIndex = 3;
 	private const int HistoryFlushSeconds = 30;
@@ -43,6 +44,7 @@ public partial class MainPage : ContentPage
 	private bool processingFiles;
 	private bool fileOpeningReady;
 	private Guid? openedSheetId;
+	private Guid? filterBookId;
 	private DocumentPositionKey? currentPositionKey;
 	private IReadOnlyList<SetlistRow> allSetlists = [];
 	private IReadOnlyList<SongRow> allSongs = [];
@@ -51,6 +53,7 @@ public partial class MainPage : ContentPage
 	private SetlistRow? currentSetlist;
 	private IReadOnlyList<SongRow> visibleSongs = [];
 	private SetlistRow[] visibleSetlists = [];
+	private string? appliedSetlistFilter;
 	private bool bookMutationInProgress;
 	private int currentSongIndex = -1;
 	private bool editingSetlist;
@@ -399,9 +402,21 @@ public partial class MainPage : ContentPage
 		}
 	}
 
-	private void HandleSearchTextChanged(object? sender, TextChangedEventArgs e) => this.ApplyFilter(e.NewTextValue);
+	private void HandleSearchTextChanged(object? sender, TextChangedEventArgs e)
+	{
+		if (this.session?.Database is not null && this.ManagementTabs.SelectedIndex != SetlistsTabIndex)
+		{
+			this.ApplyFilter(e.NewTextValue);
+		}
+	}
 
-	private void HandleShowArchivedChanged(object? sender, CheckedChangedEventArgs e) => this.ApplyFilter(this.SongSearch.Text);
+	private void HandleShowArchivedChanged(object? sender, CheckedChangedEventArgs e)
+	{
+		if (this.session?.Database is not null && this.ManagementTabs.SelectedIndex != SetlistsTabIndex)
+		{
+			this.ApplyFilter(this.SongSearch.Text);
+		}
+	}
 
 	private async void HandleSongSelectionChanged(object? sender, SelectionChangedEventArgs e)
 	{
@@ -498,7 +513,12 @@ public partial class MainPage : ContentPage
 	}
 
 	private void HandleSetlistSearchTextChanged(object? sender, TextChangedEventArgs e)
-		=> this.ApplySetlistFilter(e.NewTextValue);
+	{
+		if (this.session?.Database is not null && this.ManagementTabs.SelectedIndex == SetlistsTabIndex && this.SetlistOverview.IsVisible)
+		{
+			this.ApplySetlistFilter(e.NewTextValue);
+		}
+	}
 
 	private void HandleShowArchivedSetlistsChanged(object? sender, CheckedChangedEventArgs e)
 		=> this.RefreshSetlists();
@@ -800,7 +820,7 @@ public partial class MainPage : ContentPage
 
 	private void ApplyFilter(string? query) => this.ApplyFilterCore(query, preserveScroll: false);
 
-	private void ApplyFilterCore(string? query, bool preserveScroll)
+	private void ApplyFilterCore(string? query, bool preserveScroll, bool clearOnError = false)
 	{
 		if (!preserveScroll)
 		{
@@ -818,25 +838,29 @@ public partial class MainPage : ContentPage
 		}
 		else
 		{
-			this.ApplySupportedFilter(query);
+			this.ApplySupportedFilter(query, clearOnError);
 		}
 	}
 
-	private void ApplySupportedFilter(string? query)
+	private void ApplySupportedFilter(string? query, bool clearOnError)
 	{
 		int tab = this.ManagementTabs.SelectedIndex;
-		bool useLegacySyntax = this.CurrentCustomTab is { UseLegacySearchSyntax: true } savedTab && query == savedTab.Search;
 		try
 		{
 			SongBrowserProfile.Mark("filter started");
 			IReadOnlyList<SongRow> songs = tab == RecentTabIndex
 				? this.session.SearchRecentSongs(query, this.ShowArchived.IsChecked)
-				: this.session.SearchSongs(query, this.ShowArchived.IsChecked, useLegacySyntax);
+				: this.session.SearchSongs(query, this.ShowArchived.IsChecked, this.CurrentCustomTab);
 			SongBrowserProfile.Mark("query and row projection complete");
 			this.ShowFilteredSongs(songs, tab);
 		}
 		catch (FormatException error)
 		{
+			if (clearOnError)
+			{
+				this.ShowFilteredSongs([], tab);
+			}
+
 			this.Status.Text = error.Message;
 		}
 	}
@@ -921,6 +945,17 @@ public partial class MainPage : ContentPage
 	private void ApplySetlistFilter(string? query)
 	{
 		string filter = query?.Trim() ?? string.Empty;
+		if (this.appliedSetlistFilter != filter)
+		{
+			this.UpdateSetlistResults(filter);
+			this.appliedSetlistFilter = filter;
+		}
+
+		this.Status.Text = $"Showing {this.visibleSetlists.Length:N0} of {this.allSetlists.Count:N0} setlists.";
+	}
+
+	private void UpdateSetlistResults(string filter)
+	{
 		this.visibleSetlists =
 		[
 			.. this.allSetlists.Where(setlist => string.IsNullOrEmpty(filter)
@@ -951,7 +986,6 @@ public partial class MainPage : ContentPage
 		this.SetlistHeader.IsVisible = this.visibleSetlists.Length > 0;
 		this.SetlistList.ItemsSource = this.setlistGroups;
 		this.RefreshSetlistJumpLetters();
-		this.Status.Text = $"Showing {this.visibleSetlists.Length:N0} of {this.allSetlists.Count:N0} setlists.";
 	}
 
 	private void BeginSongSelection(Guid? targetSetlistId) => this.BeginSongSelectionCore(targetSetlistId, preserveSelection: false);
@@ -1106,6 +1140,12 @@ public partial class MainPage : ContentPage
 			this.EndSongSelection();
 		}
 
+		if (this.filterBookId != this.session.Database?.Id)
+		{
+			this.filterBookId = this.session.Database?.Id;
+			this.SongSearch.Text = string.Empty;
+		}
+
 		this.allSongs = this.session.SearchSongs(string.Empty, includeArchived: true);
 		this.BookName.Text = this.session.Database?.Name;
 		this.RefreshCustomTabs();
@@ -1113,8 +1153,11 @@ public partial class MainPage : ContentPage
 		this.RefreshRecentBooks();
 		this.RefreshSetlists();
 		this.ShowSetlistOverview();
-		this.SongSearch.Text = this.CurrentCustomTab?.Search ?? string.Empty;
-		this.ApplyFilter(this.SongSearch.Text);
+		if (this.ManagementTabs.SelectedIndex != SetlistsTabIndex)
+		{
+			this.ApplyFilter(this.SongSearch.Text);
+		}
+
 		this.Status.Text = $"{status} {this.allSongs.Count:N0} song(s).";
 		this.fileOpeningReady = true;
 		if (this.allSongs.Count > 0)
@@ -1129,6 +1172,7 @@ public partial class MainPage : ContentPage
 		this.allSetlists = this.session.GetSetlists(this.ShowArchivedSetlists.IsChecked);
 		this.SetlistHeading.Text = $"Setlists ({this.allSetlists.Count:N0})";
 
+		this.appliedSetlistFilter = null;
 		this.ApplySetlistFilter(this.SetlistSearch.Text);
 		this.currentSetlist = id is Guid currentId
 			? this.allSetlists.FirstOrDefault(setlist => setlist.Id == currentId)
@@ -1695,7 +1739,7 @@ public partial class MainPage : ContentPage
 		this.SetlistSurface.IsVisible = showSetlists;
 		if (showSetlists || !preserveSongTab)
 		{
-			this.ManagementTabs.SelectedIndex = showSetlists ? 1 : 0;
+			this.ManagementTabs.SelectedIndex = showSetlists ? SetlistsTabIndex : 0;
 		}
 	}
 

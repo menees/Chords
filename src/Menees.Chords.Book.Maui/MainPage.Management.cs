@@ -399,17 +399,21 @@ public partial class MainPage
 			this.EndSongSelection();
 		}
 
-		bool showSetlists = this.ManagementTabs.SelectedIndex == 1;
+		bool showSetlists = this.ManagementTabs.SelectedIndex == SetlistsTabIndex;
 		this.ShowManagementTab(showSetlists, preserveSongTab: true);
-		if (!showSetlists && this.session.Database is not null)
+		if (this.session?.Database is not null)
 		{
-			if (this.CurrentCustomTab is CustomTabCatalogItem tab && this.SongSearch.Text != tab.Search)
+			if (showSetlists)
 			{
-				this.SongSearch.Text = tab.Search;
+				if (this.SetlistOverview.IsVisible)
+				{
+					this.ApplySetlistFilter(this.SetlistSearch.Text);
+				}
 			}
 			else
 			{
-				this.ApplyFilter(this.SongSearch.Text);
+				this.SongSearch.Placeholder = this.CurrentCustomTab is null ? "Search titles, artists, tags, and metadata" : "Search within this tab";
+				this.ApplyFilterCore(this.SongSearch.Text, preserveScroll: false, clearOnError: true);
 			}
 		}
 	}
@@ -453,14 +457,13 @@ public partial class MainPage
 		if (!this.editingSetlist && !this.bookMutationInProgress)
 		{
 			HashSet<Guid> ids = [.. this.selectedSetlistEntries.Select(entry => entry.Song.Id)];
-			this.ShowManagementTab(showSetlists: false);
 			this.SongSearch.Text = string.Empty;
 			if (this.allSongs.Any(song => ids.Contains(song.Id) && song.IsArchived))
 			{
 				this.ShowArchived.IsChecked = true;
 			}
 
-			this.ApplyFilter(string.Empty);
+			this.ShowManagementTab(showSetlists: false);
 			this.BeginSongSelection(null);
 			this.SongList.SelectedItems = [.. this.visibleSongs.Where(song => ids.Contains(song.Id))];
 		}
@@ -853,7 +856,11 @@ public partial class MainPage
 		}
 
 		this.allSongs = this.session.SearchSongs(string.Empty, includeArchived: true);
-		this.ApplyFilterCore(this.SongSearch.Text, preserveScroll: true);
+		if (this.ManagementTabs.SelectedIndex != SetlistsTabIndex)
+		{
+			this.ApplyFilterCore(this.SongSearch.Text, preserveScroll: true);
+		}
+
 		this.RefreshSetlists();
 		this.Status.Text = status;
 		if (!this.PerformanceSurface.IsVisible)
