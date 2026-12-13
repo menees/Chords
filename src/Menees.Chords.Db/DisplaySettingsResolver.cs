@@ -8,26 +8,38 @@ public static class DisplaySettingsResolver
 	/// <param name="songOverride">The optional synchronized song override.</param>
 	/// <param name="deviceOverride">The optional app-local device override.</param>
 	/// <returns>A new, independently mutable display profile.</returns>
-	/// <remarks>Precedence is book, then song, then device.</remarks>
+	/// <remarks>Precedence is book, then device, then song.</remarks>
 	public static DisplayProfile Resolve(
 		BookSettings bookSettings,
 		DisplayOverride? songOverride = null,
 		DeviceSettingsOverride? deviceOverride = null)
 	{
 		ArgumentNullException.ThrowIfNull(bookSettings);
-		DisplayProfile source = bookSettings.DefaultDisplayProfile;
+		return Resolve(bookSettings.DefaultDisplayProfile, deviceOverride?.Display, songOverride);
+	}
+
+	/// <summary>Combines a book profile and optional device and song patches in order of increasing precedence.</summary>
+	public static DisplayProfile Resolve(
+		DisplayProfile defaults,
+		DisplayOverride? deviceOverride,
+		DisplayOverride? songOverride = null,
+		DisplayOverride? songDeviceOverride = null)
+	{
+		ArgumentNullException.ThrowIfNull(defaults);
 		DisplayProfile result = new()
 		{
-			Theme = source.Theme,
-			FontSize = source.FontSize,
-			LineSpacing = source.LineSpacing,
-			Columns = source.Columns,
-			AutoColumns = source.AutoColumns,
-			ShowChords = source.ShowChords,
-			NotationSystem = source.NotationSystem,
+			Theme = defaults.Theme,
+			FontFamily = defaults.FontFamily,
+			FontSize = defaults.FontSize,
+			LineSpacing = defaults.LineSpacing,
+			Columns = defaults.Columns,
+			AutoColumns = defaults.AutoColumns,
+			ShowChords = defaults.ShowChords,
+			NotationSystem = defaults.NotationSystem,
 		};
+		Apply(result, deviceOverride);
 		Apply(result, songOverride);
-		Apply(result, deviceOverride?.Display);
+		Apply(result, songDeviceOverride);
 		return result;
 	}
 
@@ -36,6 +48,7 @@ public static class DisplaySettingsResolver
 		if (patch is not null)
 		{
 			profile.Theme = patch.Theme ?? profile.Theme;
+			profile.FontFamily = patch.FontFamily ?? profile.FontFamily;
 			profile.FontSize = patch.FontSize ?? profile.FontSize;
 			profile.LineSpacing = patch.LineSpacing ?? profile.LineSpacing;
 			profile.Columns = patch.Columns ?? profile.Columns;

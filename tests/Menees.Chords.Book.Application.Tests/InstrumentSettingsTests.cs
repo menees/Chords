@@ -80,6 +80,58 @@ public sealed class InstrumentSettingsTests
 	}
 
 	[TestMethod]
+	public async Task CatalogListsOnlyExplicitAssignmentsAndRefreshesAffectedSongs()
+	{
+		var token = this.TestContext.CancellationToken;
+		var (session, service, _, _, device, song, guitar) = await CreateAsync(token);
+		Guid other = await session.CreateSongAsync("Other", [], [], "{album: Source Album}\n{duration: 3905}\n[C]Other", device, token);
+		Guid bass = await service.SaveProfileAsync(null, "Bass Guitar", device, token);
+		await service.SaveDefaultAsync(session.Database!.Id, session.Database.BookSettings.Revision.Revision, guitar, device, token);
+
+		SongCatalogItem Row(Guid songId) => session.Search(null).Single(row => row.Id == songId);
+
+		SongCatalogItem otherRow = Row(other);
+		otherRow.AdditionalMetadata!["album"].ShouldBe("Source Album");
+		otherRow.AdditionalMetadata["duration"].ShouldBe("65:05");
+		Row(song).Instruments.ShouldBeEmpty();
+		Guid list = await session.CreateSetlistAsync("Test", device, token);
+		Guid entry = await session.AddSongToSetlistAsync(list, song, device, token);
+		await session.SaveSetlistEntrySettingsAsync(session.GetSetlistEntrySettings(list, entry), null, null, bass, device, token);
+		session.GetSetlistEntries(list).Single().Song.Instruments.ShouldBeEmpty();
+
+		await service.SaveSongSettingsBatchAsync(
+			[(service.GetSongSettings(song, guitar), new()), (service.GetSongSettings(song, bass), new())], device, cancellationToken: token);
+		Row(song).Instruments.ShouldBe("Bass Guitar, Guitar");
+		SongCatalogItem assignedRow = Row(song);
+		await service.SaveSongSettingsAsync(service.GetSongSettings(song, guitar), new(2), device, cancellationToken: token);
+		Row(song).ShouldBeSameAs(assignedRow);
+
+		InstrumentProfileInfo profile = service.GetProfiles().Single(item => item.Id == guitar);
+		await service.SaveProfileAsync(profile, "Acoustic Guitar", device, token);
+		session.GetSetlistEntries(list).Single().Song.Instruments.ShouldBe("Acoustic Guitar, Bass Guitar");
+		await service.SaveSongSettingsBatchAsync(
+			[(service.GetSongSettings(song, guitar), null), (service.GetSongSettings(song, bass), null)], device, cancellationToken: token);
+		Row(song).Instruments.ShouldBeEmpty();
+		Row(other).ShouldBeSameAs(otherRow);
+
+		SongEditDocument edit = await session.GetSongEditAsync(other, token);
+		SongEditMetadata metadata = new(edit.Title, edit.Artists, edit.Tags)
+		{
+			Scalars = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
+			{
+				["album"] = ["Catalog Album"],
+				["duration"] = [],
+			},
+		};
+		await session.SaveSongEditAsync(edit, metadata, null, device, token);
+		await session.ReloadAsync(token);
+		Row(other).AdditionalMetadata!["album"].ShouldBe("Catalog Album");
+		Row(other).AdditionalMetadata!.ContainsKey("duration").ShouldBeFalse();
+		(await session.GetSongEditAsync(other, token)).Text.ShouldBe(edit.Text);
+		session.GetSetlistEntries(list).Single().Song.Instruments.ShouldBeEmpty();
+	}
+
+	[TestMethod]
 	public async Task AssignmentBatchRollsBackAllChangesWhenAnySnapshotIsStale()
 	{
 		var token = this.TestContext.CancellationToken;
@@ -92,6 +144,7 @@ public sealed class InstrumentSettingsTests
 			[(service.GetSongSettings(song, guitar), new(1)), (stale, new(3))], device, cancellationToken: token));
 		service.GetSongSettings(song, guitar).SettingId.ShouldBeNull();
 		service.GetSongSettings(song, piano).Options.TransposeSemitones.ShouldBe(2);
+		session.Search(null).Single().Instruments.ShouldBe("Piano");
 		(await store.ReadDatabaseJsonAsync(location, token)).ShouldBe(before);
 		session.Database!.BookSettings.DefaultInstrumentId = Guid.NewGuid();
 		DatabaseValidation.Validate(session.Database).ShouldContain(problem => problem.Path == "bookSettings.defaultInstrumentId");
@@ -114,6 +167,103 @@ public sealed class InstrumentSettingsTests
 	}
 
 	[TestMethod]
+	[DataRow(CapoBehavior.DisplayOnly)]
+	[DataRow(CapoBehavior.AffectsShownChords)]
+	[DataRow(CapoBehavior.RaiseShownChords)]
+	public async Task NumberedChordsUseTheDisplayedKeyWhileTheTransposePickerUsesTheSoundingKey(CapoBehavior behavior)
+	{
+		var token = this.TestContext.CancellationToken;
+		var (session, service, _, _, device, _, guitar) = await CreateAsync(token);
+		const string Source = "{key: Bb}\r\n{capo: 3}\r\n[G]Start [C]Change";
+		Guid song = await session.CreateSongAsync("Capo shapes", [], [], Source, device, token);
+		Guid alternate = await service.SaveProfileAsync(null, "Electric Guitar", device, token);
+		await service.SaveSongSettingsAsync(service.GetSongSettings(song, guitar), new(), device, cancellationToken: token);
+		await service.SaveSongSettingsAsync(
+			service.GetSongSettings(song, alternate), new(CapoBehavior: behavior), device, cancellationToken: token);
+		BookSongPresentation number = await session.GetPresentationAsync(
+			song, activeInstrumentId: alternate, notationOverride: "Nashville", cancellationToken: token);
+		number.Html!.ShouldContain(">1</span>");
+		number.Html!.ShouldContain(">4</span>");
+		number.OriginalKey.ShouldBe("Bb");
+		BookSongPresentation roman = await session.GetPresentationAsync(
+			song, activeInstrumentId: alternate, notationOverride: "Roman", transposeOffset: 2, cancellationToken: token);
+		roman.Html!.ShouldContain(">I</span>");
+		roman.Html!.ShouldContain(">IV</span>");
+		roman.OriginalKey.ShouldBe("Bb");
+		(await session.GetSongEditAsync(song, token)).Text.ShouldBe(Source);
+	}
+
+	[TestMethod]
+	public async Task BassDefaultsToRaisingByTheInheritedCapoAndEntryChoiceLeavesOtherOccurrencesIntact()
+	{
+		var token = this.TestContext.CancellationToken;
+		var (session, service, _, _, device, _, guitar) = await CreateAsync(token);
+		Guid song = await session.CreateSongAsync("Capo shapes", [], [], "{key: Bb}\n{capo: 3}\n[G]Start [C]Change", device, token);
+		Guid bass = await service.SaveProfileAsync(null, "Bass Guitar", device, token);
+		SongInstrumentSnapshot acoustic = service.GetSongSettings(song, guitar);
+		acoustic.Options.ShouldBe(new SongInstrumentOptions());
+		await service.SaveSongSettingsAsync(acoustic, acoustic.Options, device, cancellationToken: token);
+		service.GetNewAssignmentOptions(song, bass).ShouldBe(new(0, null, CapoBehavior.RaiseShownChords));
+		Guid list = await session.CreateSetlistAsync("Practice", device, token);
+		IReadOnlyList<Guid> entries = await session.AddSongsToSetlistAsync(list, [song, song], device, token);
+		SetlistEntrySettings entry = session.GetSetlistEntrySettings(list, entries[0]);
+		await service.SaveSongAndEntrySettingsAsync([], device, entry, bass, cancellationToken: token);
+		await session.ReloadAsync(token);
+
+		service.GetAssignedProfiles(song).Single().Id.ShouldBe(guitar);
+		service.GetAssignedProfiles(song, bass).Count.ShouldBe(2);
+		session.GetSetlistEntrySettings(list, entries[1]).InstrumentProfileId.ShouldBeNull();
+		BookSongPresentation bassChart = await session.GetPresentationAsync(song, list, entries[0], cancellationToken: token);
+		bassChart.Html!.ShouldContain(">Bb</span>");
+		bassChart.Html!.ShouldContain(">Eb</span>");
+		bassChart.OriginalKey.ShouldBe("Bb");
+		bassChart.PerformanceDescription.ShouldBe("Capo 3 (Up)");
+		(await session.GetPresentationAsync(song, list, entries[1], cancellationToken: token)).Html!.ShouldContain(">G</span>");
+		await Should.ThrowAsync<InvalidOperationException>(
+			() => service.SaveSongAndEntrySettingsAsync([], device, entry, null, cancellationToken: token));
+
+		InstrumentProfileInfo profile = service.GetProfiles().Single(item => item.Id == bass);
+		await service.SaveDefaultsAsync(profile.BookId, 0, null, [(profile, InstrumentCapoMode.Down)], device, token);
+		await session.ReloadAsync(token);
+		service.GetNewAssignmentOptions(song, bass).ShouldBe(new(0, null, CapoBehavior.AffectsShownChords));
+		service.GetSongSettings(song, guitar).Options.ShouldBe(new SongInstrumentOptions());
+	}
+
+	[TestMethod]
+	[DataRow("Bass Guitar")]
+	[DataRow("Piano")]
+	public async Task InheritedFretTracksCatalogChangesAndExistingCapoFreeArrangementKeepsItsKey(string instrument)
+	{
+		var token = this.TestContext.CancellationToken;
+		var (session, service, _, _, device, _, guitar) = await CreateAsync(token);
+		const string Source = "{key: C}\r\n{capo: 5}\r\n[G]Start";
+		Guid song = await session.CreateSongAsync("Inherited capo", [], [], Source, device, token);
+		Guid profile = await service.SaveProfileAsync(null, instrument, device, token);
+		Guid capoFree = await CreateCapoFreeProfileAsync(service, "Capo-free instrument", device, token);
+		SongInstrumentSnapshot seed = service.GetSongSettings(song, profile);
+		await service.SaveSongSettingsAsync(seed, new(5, 0), device, cancellationToken: token);
+		BookSongPresentation legacy = await session.GetPresentationAsync(song, activeInstrumentId: profile, cancellationToken: token);
+		legacy.OriginalKey.ShouldBe("C");
+		legacy.Html!.ShouldContain(">C</span>");
+
+		SongInstrumentOptions defaults = service.GetNewAssignmentOptions(song, profile);
+		await service.SaveSongSettingsAsync(service.GetSongSettings(song, profile), defaults, device, cancellationToken: token);
+		service.GetNewAssignmentOptions(song, capoFree).ShouldBe(new(5, 0));
+		SongEditDocument edit = await session.GetSongEditAsync(song, token);
+		SongEditMetadata metadata = new(edit.Title, edit.Artists, edit.Tags)
+		{
+			Scalars = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal) { ["capo"] = ["4"] },
+		};
+		await session.SaveSongEditAsync(edit, metadata, null, device, token);
+		await session.ReloadAsync(token);
+		service.GetSongSettings(song, profile).Options.ShouldBe(new(0, null, CapoBehavior.RaiseShownChords));
+		BookSongPresentation chart = await session.GetPresentationAsync(song, activeInstrumentId: profile, cancellationToken: token);
+		chart.Html!.ShouldContain(">B</span>");
+		chart.PerformanceDescription.ShouldBe("Capo 4 (Up)");
+		service.GetNewAssignmentOptions(song, guitar).ShouldBe(new SongInstrumentOptions());
+	}
+
+	[TestMethod]
 	public async Task SourceCapoShapesSeedPianoAtSoundingPitch()
 	{
 		var token = this.TestContext.CancellationToken;
@@ -129,7 +279,7 @@ public sealed class InstrumentSettingsTests
 			device,
 			cancellationToken: token);
 		BookSongPresentation acoustic = await session.GetPresentationAsync(song, activeInstrumentId: guitar, cancellationToken: token);
-		service.GetSongSettings(song, piano).Options.TransposeSemitones.ShouldBe(1);
+		service.GetSongSettings(song, piano).Options.ShouldBe(new(0, null, CapoBehavior.RaiseShownChords));
 		BookSongPresentation keyboard = await session.GetPresentationAsync(song, activeInstrumentId: piano, cancellationToken: token);
 		keyboard.OriginalKey.ShouldBe("Db");
 		keyboard.Html!.ShouldContain("class=\"metadata-value\">Db</span>");
@@ -158,7 +308,7 @@ public sealed class InstrumentSettingsTests
 		Guid song = await session.CreateSongAsync("Concert key", [], [], "{key: Db}\r\n{capo: 1}\r\n[" + chord + "]Words [F#]color", device, token);
 		await service.SaveDefaultAsync(session.Database!.Id, session.Database.BookSettings.Revision.Revision, guitar, device, token);
 		await service.SaveSongSettingsAsync(service.GetSongSettings(song, guitar), new(CapoBehavior: behavior), device, cancellationToken: token);
-		Guid piano = await service.SaveProfileAsync(null, "Piano", device, token);
+		Guid piano = await CreateCapoFreeProfileAsync(service, "Piano", device, token);
 		SongInstrumentSnapshot seed = service.GetSongSettings(song, piano);
 		seed.Options.TransposeSemitones.ShouldBe(pianoOffset);
 		await service.SaveSongSettingsAsync(seed, seed.Options, device, cancellationToken: token);
@@ -186,16 +336,18 @@ public sealed class InstrumentSettingsTests
 	}
 
 	[TestMethod]
-	public async Task PianoWithoutDeclaredKeyUsesTransposedChordKey()
+	[DataRow("{capo: 1}\r\n[C]Words", "C#")]
+	[DataRow("[C]Words", "C")]
+	public async Task PianoWithoutDeclaredKeyUsesDisplayedChordKey(string text, string expectedKey)
 	{
 		var token = this.TestContext.CancellationToken;
 		var (session, service, _, _, device, _, _) = await CreateAsync(token);
-		Guid song = await session.CreateSongAsync("No key", [], [], "{capo: 1}\r\n[C]Words", device, token);
+		Guid song = await session.CreateSongAsync("No key", [], [], text, device, token);
 		Guid piano = await service.SaveProfileAsync(null, "Piano", device, token);
 
 		BookSongPresentation keyboard = await session.GetPresentationAsync(song, activeInstrumentId: piano, cancellationToken: token);
-		keyboard.OriginalKey.ShouldBe("C#");
-		keyboard.Html!.ShouldContain(">C#</span>");
+		keyboard.OriginalKey.ShouldBe(expectedKey);
+		keyboard.Html!.ShouldContain($">{expectedKey}</span>");
 	}
 
 	[TestMethod]
@@ -234,14 +386,14 @@ public sealed class InstrumentSettingsTests
 	[DataRow(CapoBehavior.DisplayOnly, 4, "E")]
 	[DataRow(CapoBehavior.AffectsShownChords, 2, "D")]
 	[DataRow(CapoBehavior.RaiseShownChords, 6, "F#")]
-	public async Task PianoDefaultsMatchCapoedDefaultInstrument(
+	public async Task CapoFreePresetMatchesCapoedDefaultInstrument(
 		CapoBehavior behavior, int pianoTranspose, string pianoChord)
 	{
 		var token = this.TestContext.CancellationToken;
 		var (session, service, store, location, device, song, guitar) = await CreateAsync(token);
 		await service.SaveDefaultAsync(session.Database!.Id, session.Database.BookSettings.Revision.Revision, guitar, device, token);
 		await service.SaveSongSettingsAsync(service.GetSongSettings(song, guitar), new(2, 2, behavior), device, cancellationToken: token);
-		Guid piano = await service.SaveProfileAsync(null, "Piano", device, token);
+		Guid piano = await CreateCapoFreeProfileAsync(service, "Piano", device, token);
 		SongInstrumentSnapshot seed = service.GetSongSettings(song, piano);
 		seed.Options.TransposeSemitones.ShouldBe(pianoTranspose);
 		seed.Options.CapoFret.ShouldBe(0);
@@ -272,12 +424,12 @@ public sealed class InstrumentSettingsTests
 	}
 
 	[TestMethod]
-	public async Task PianoDefaultsInheritCatalogCapoAndPendingReferenceWithoutOverwritingSavedSettings()
+	public async Task CapoFreePresetUsesPendingReferenceWithoutOverwritingSavedSettings()
 	{
 		var token = this.TestContext.CancellationToken;
 		var (session, service, _, _, device, _, guitar) = await CreateAsync(token);
 		Guid song = await session.CreateSongAsync("Inherited capo", [], [], "{capo: 3}\r\n[C]Words", device, token);
-		Guid piano = await service.SaveProfileAsync(null, "Piano", device, token);
+		Guid piano = await CreateCapoFreeProfileAsync(service, "Piano", device, token);
 		await service.SaveDefaultAsync(session.Database!.Id, session.Database.BookSettings.Revision.Revision, guitar, device, token);
 		await service.SaveSongSettingsAsync(
 			service.GetSongSettings(song, guitar), new(1, null, CapoBehavior.AffectsShownChords), device, cancellationToken: token);
@@ -470,6 +622,14 @@ public sealed class InstrumentSettingsTests
 	#endregion
 
 	#region Private Methods
+
+	private static async Task<Guid> CreateCapoFreeProfileAsync(InstrumentSettingsService service, string name, Guid device, CancellationToken token)
+	{
+		Guid id = await service.SaveProfileAsync(null, name, device, token);
+		InstrumentProfileInfo profile = service.GetProfiles().Single(item => item.Id == id);
+		await service.SaveDefaultsAsync(profile.BookId, 0, null, [(profile, InstrumentCapoMode.ConcertPitch)], device, token);
+		return id;
+	}
 
 	private static async Task<(BookApplicationSession Session, InstrumentSettingsService Service, InMemoryBookStore Store,
 		BookLocation Location, Guid Device, Guid Song, Guid Guitar)> CreateAsync(CancellationToken token)

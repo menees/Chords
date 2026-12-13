@@ -111,6 +111,68 @@ public sealed class SheetDuplicationTests
 	}
 
 	[TestMethod]
+	public async Task CopyToAnotherSongPreservesBytesNamesAndBothSongsPreferences()
+	{
+		var token = this.TestContext.CancellationToken;
+		await this.InitializeAsync(token);
+		Guid destination = await this.session.CreateSongAsync("Destination", [], [], "{key: D}\r\n[D]Destination", this.device, token);
+		Guid unrelated = await this.session.CreateSongAsync("Unrelated", [], [], "[F]Other", this.device, token);
+		SongFile source = this.session.Database!.SongFiles.Single(file => file.SongId == this.songId);
+		SongFile originalDefault = this.session.Database.SongFiles.Single(file => file.SongId == destination);
+		await this.session.RenameSongFileAsync(destination, originalDefault.Id, "First", this.device, token);
+		Guid list = await this.session.CreateSetlistAsync("Practice", this.device, token);
+		Guid entry = await this.session.AddSongToSetlistAsync(list, this.songId, this.device, token);
+		await this.session.SaveSetlistEntrySettingsAsync(
+			this.session.GetSetlistEntrySettings(list, entry), source.Id, null, null, this.device, token);
+		SongCatalogItem before = this.session.Search("Unrelated").Single();
+		SongCatalogItem sourceBefore = this.session.Search("First").Single();
+		using FileStream locked = File.Open(this.PathFor(originalDefault), FileMode.Open, FileAccess.Read, FileShare.None);
+		using FileStream lockedOther = File.Open(
+			this.PathFor(this.session.Database.SongFiles.Single(file => file.SongId == unrelated)), FileMode.Open, FileAccess.Read, FileShare.None);
+
+		Guid copyId = await this.session.CopySongFileToSongAsync(this.songId, source.Id, destination, this.device, token);
+
+		SongFile copy = this.session.Database.SongFiles.Single(file => file.Id == copyId);
+		copy.SongId.ShouldBe(destination);
+		PortableManagedFileName.GetDisplayName(copy.RelativePath, copyId).ShouldBe("First (2).cho");
+		copy.IsArchived.ShouldBeFalse();
+		copy.RecoveryVersion.ShouldBeNull();
+		(await File.ReadAllBytesAsync(this.PathFor(copy), token)).ShouldBe(this.authored);
+		this.session.GetSongFiles(destination).Single(file => file.IsDefault).Id.ShouldBe(originalDefault.Id);
+		this.session.GetSongFiles(this.songId).Single(file => file.IsDefault).Id.ShouldBe(source.Id);
+		this.session.GetSetlistEntrySettings(list, entry).PreferredSongFileId.ShouldBe(source.Id);
+		this.session.Search("multiple:true").Single().Id.ShouldBe(destination);
+		this.session.Search("Destination").Single().Key.ShouldBe("D");
+		this.session.Search("First").Single().ShouldBeSameAs(sourceBefore);
+		this.session.Search("Unrelated").Single().ShouldBeSameAs(before);
+		this.session.Database.Tombstones.ShouldBeEmpty();
+	}
+
+	[TestMethod]
+	public async Task CopyToAnotherSongRejectsArchivedTargetsAndRollsBackExternalEdits()
+	{
+		var token = this.TestContext.CancellationToken;
+		await this.InitializeAsync(token);
+		Guid destination = await this.session.CreateSongAsync("Destination", [], [], "[D]Destination", this.device, token);
+		SongFile source = this.session.Database!.SongFiles.Single(file => file.SongId == this.songId);
+		await this.session.SetSongsArchivedAsync([destination], true, this.device, token);
+		string before = await this.store.ReadDatabaseJsonAsync(this.location, token);
+
+		await Should.ThrowAsync<InvalidOperationException>(
+			() => this.session.CopySongFileToSongAsync(this.songId, source.Id, destination, this.device, token));
+		(await this.store.ReadDatabaseJsonAsync(this.location, token)).ShouldBe(before);
+
+		await this.session.SetSongsArchivedAsync([destination], false, this.device, token);
+		await File.WriteAllTextAsync(this.PathFor(source), "External edit retained", token);
+		before = await this.store.ReadDatabaseJsonAsync(this.location, token);
+		await Should.ThrowAsync<BookStoreException>(
+			() => this.session.CopySongFileToSongAsync(this.songId, source.Id, destination, this.device, token));
+		(await this.store.ReadDatabaseJsonAsync(this.location, token)).ShouldBe(before);
+		this.session.GetSongFiles(destination).Count.ShouldBe(1);
+		(await File.ReadAllTextAsync(this.PathFor(source), token)).ShouldBe("External edit retained");
+	}
+
+	[TestMethod]
 	public async Task FailedDuplicateAndSaveLeaveExistingFilesAndCatalogUnchanged()
 	{
 		var token = this.TestContext.CancellationToken;

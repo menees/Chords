@@ -39,6 +39,10 @@ public static class PortableManagedFileName
 	public static string Create(string description, Guid songFileId, string? extension)
 		=> CreateCore(description, songFileId, extension, string.Empty);
 
+	/// <summary>Gets a sheet caption without its managed identity or legacy sync token.</summary>
+	public static string GetDisplayName(string filename, Guid songFileId)
+		=> WithoutLegacySyncToken(filename, songFileId).Replace($" [{songFileId:D}]", string.Empty, StringComparison.OrdinalIgnoreCase);
+
 	/// <summary>Uses the proposed name if free, or finds the first free numbered name for the sheet.</summary>
 	public static string ChooseAvailable(string filename, Guid songFileId, Func<string, bool> isOccupied)
 	{

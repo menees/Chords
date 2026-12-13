@@ -41,6 +41,7 @@ public partial class MainPage : ContentPage
 	private readonly WindowsDocumentViewer documentViewer;
 	private readonly DocumentPositionStore positionStore = new();
 	private readonly PerformanceSessionStore performanceStore = new();
+	private SongColumnSettings songColumns = SongColumnSettings.Default;
 	private bool processingFiles;
 	private bool fileOpeningReady;
 	private Guid? openedSheetId;
@@ -103,12 +104,20 @@ public partial class MainPage : ContentPage
 					await this.ManageSongAsync(this.performanceSongs[this.currentSongIndex].Id, action).ConfigureAwait(true);
 				}
 			}))];
+		this.QuickInstrument.SettingsRequested += async (_, _) =>
+		{
+			if (this.currentSongIndex >= 0 && this.currentSongIndex < this.performanceSongs.Count)
+			{
+				await this.ManageSongAsync(this.performanceSongs[this.currentSongIndex].Id, "Instrument Settings").ConfigureAwait(true);
+			}
+		};
 		this.OpenBookButton.RecentBookSelected += async (_, book) => await this.OpenRecentBookAsync(book).ConfigureAwait(true);
 		this.documentViewer = new WindowsDocumentViewer(this.SongViewer);
 		this.PerformanceHeader.ActionSizeChanged += (_, _) => this.UpdatePerformanceToolbar();
 		this.QuickNotation.ItemsSource = new[] { "Default", "Letter", "Nashville", "Roman" };
 		this.QuickNotation.SelectedIndex = 0;
 		this.session = session;
+		this.songColumns = SongColumnSettings.Load(session.DeviceId);
 		this.NavigatedTo += (_, _) => _ = this.ProcessPendingFilesAsync();
 		this.picker = picker;
 		this.metronome = metronome;
@@ -236,33 +245,20 @@ public partial class MainPage : ContentPage
 		}
 	}
 
-	private static void SetSongColumns(CatalogGrid header, IEnumerable<(SongRow Song, string Details)> rows, WindowsCatalogTextMeasure measure)
-	{
-		const CatalogColumn All = CatalogColumn.Artist | CatalogColumn.Key | CatalogColumn.Tempo | CatalogColumn.Capo | CatalogColumn.Tags;
-		CatalogColumn columns = CatalogColumn.None;
-		foreach (var row in rows)
-		{
-			columns |= row.Song.Columns;
-			if (columns == All)
-			{
-				break;
-			}
-		}
-
-		header.SizeToContent(columns, GetSongColumnContent(rows), measure);
-	}
-
-	private static IEnumerable<CatalogCellContent> GetSongColumnContent(IEnumerable<(SongRow Song, string Details)> rows)
+	private static IEnumerable<CatalogCellContent> GetSongColumnContent(
+		IEnumerable<(SongRow Song, string Details)> rows, IReadOnlyList<SongColumn> fields)
 	{
 		foreach ((SongRow song, string details) in rows)
 		{
 			yield return new(CatalogColumn.None, song.Title, Archived: song.IsArchived);
 			yield return new(CatalogColumn.None, details, Secondary: true);
-			yield return new(CatalogColumn.Artist, song.Artist);
-			yield return new(CatalogColumn.Key, song.Key);
-			yield return new(CatalogColumn.Tempo, song.Tempo);
-			yield return new(CatalogColumn.Capo, song.Capo);
-			yield return new(CatalogColumn.Tags, song.Tags);
+			foreach (SongColumn field in fields)
+			{
+				if ((song.Columns & field.Field) != 0)
+				{
+					yield return new(field.Field, song.GetColumnText(field));
+				}
+			}
 		}
 	}
 
@@ -292,6 +288,33 @@ public partial class MainPage : ContentPage
 		}
 
 		return result;
+	}
+
+	private void SizeSongListColumns()
+		=> this.SetSongColumns(this.SongHeader, this.visibleSongs.Select(song => (song, song.Indicators)));
+
+	private void SizeSetlistSongColumns(IEnumerable<SetlistEntryRow> entries)
+		=> this.SetSongColumns(this.EntrySongHeader, entries.Select(entry => (entry.Song, entry.Details)));
+
+	private void SetSongColumns(CatalogGrid header, IEnumerable<(SongRow Song, string Details)> rows)
+	{
+		CatalogColumn columns = this.songColumns.Always;
+		CatalogColumn remaining = this.songColumns.IfPopulated & ~columns;
+		if (remaining != CatalogColumn.None)
+		{
+			foreach (var row in rows)
+			{
+				columns |= row.Song.Columns & remaining;
+				remaining &= ~row.Song.Columns;
+				if (remaining == CatalogColumn.None)
+				{
+					break;
+				}
+			}
+		}
+
+		SongColumn[] fields = [.. this.songColumns.Columns.Where(column => (column.Field & columns) != 0)];
+		header.SizeToContent(columns, GetSongColumnContent(rows, fields), this.catalogTextMeasure, this.songColumns.Always, this.songColumns.Order);
 	}
 
 	private async void HandleLoaded(object? sender, EventArgs e)
@@ -386,19 +409,6 @@ public partial class MainPage : ContentPage
 				await this.session.OpenRecentAsync(book).ConfigureAwait(true);
 				this.RefreshSongs(this.IncludeMetadataRefresh("Recent book opened."));
 			}).ConfigureAwait(true);
-		}
-	}
-
-	private async Task RenameCurrentBookAsync()
-	{
-		string? name = await this.DisplayPromptAsync(
-			"Rename Book",
-			"Enter the user-facing name for this chord book.",
-			initialValue: this.session.Database?.Name).ConfigureAwait(true);
-		if (!string.IsNullOrWhiteSpace(name))
-		{
-			await this.session.RenameAsync(name).ConfigureAwait(true);
-			this.RefreshSongs("Book renamed.");
 		}
 	}
 
@@ -831,7 +841,7 @@ public partial class MainPage : ContentPage
 		{
 			this.visibleSongs = [];
 			this.SongHeader.IsVisible = false;
-			SetSongColumns(this.SongHeader, [], this.catalogTextMeasure);
+			this.SetSongColumns(this.SongHeader, []);
 			this.UpdateSongList(this.SongList.IsGrouped, []);
 			this.UpdateSongJumps([]);
 			this.Status.Text = "This saved tab uses a filter, grouping or sort not yet supported by this client.";
@@ -889,7 +899,7 @@ public partial class MainPage : ContentPage
 		}
 		else
 		{
-			SetSongColumns(this.SongHeader, this.visibleSongs.Select(song => (song, song.Indicators)), this.catalogTextMeasure);
+			this.SizeSongListColumns();
 		}
 
 		this.SongHeader.IsVisible = this.visibleSongs.Count > 0;
@@ -1198,7 +1208,7 @@ public partial class MainPage : ContentPage
 		}
 
 		this.selectedSetlistEntries = new(entries);
-		SetSongColumns(this.EntrySongHeader, entries.Select(entry => (entry.Song, entry.Details)), this.catalogTextMeasure);
+		this.SizeSetlistSongColumns(entries);
 		this.SetlistEntryHeader.IsVisible = this.selectedSetlistEntries.Count > 0;
 		this.SetlistEntries.ItemsSource = this.selectedSetlistEntries;
 		this.SetlistEntries.CanReorderItems = this.editingSetlist && !this.bookMutationInProgress;
@@ -1521,14 +1531,14 @@ public partial class MainPage : ContentPage
 
 			this.UpdatePerformanceSongContext(song.Id, entryId);
 
-			var assigned = this.session.Instruments.GetAssignedProfiles(song.Id);
+			Guid? entryInstrument = this.performanceSetlistId is Guid setlist && entryId is Guid entry
+				? this.session.GetSetlistEntrySettings(setlist, entry).InstrumentProfileId : null;
+			var assigned = this.session.Instruments.GetAssignedProfiles(song.Id, entryInstrument);
 			if (this.instrumentOverride.HasValue && !assigned.Any(profile => profile.Id == this.instrumentOverride))
 			{
 				this.instrumentOverride = null;
 			}
 
-			Guid? entryInstrument = this.performanceSetlistId is Guid setlist && entryId is Guid entry
-				? this.session.GetSetlistEntrySettings(setlist, entry).InstrumentProfileId : null;
 			Guid? effectiveInstrument = this.instrumentOverride ?? entryInstrument
 				?? this.session.Instruments.ResolveInstrument(song.Id, this.session.ActiveInstrumentId);
 			var transposeTarget = (song.Id, effectiveInstrument);
@@ -1675,20 +1685,12 @@ public partial class MainPage : ContentPage
 			this.bookMutationInProgress = true;
 			this.UpdateSetlistEditorControls();
 			this.SetlistEntries.CanReorderItems = false;
-			this.ImportButton.IsEnabled = false;
-			this.NewBookButton.IsEnabled = false;
-			this.OpenBookButton.IsEnabled = false;
-			this.RenameBookButton.IsEnabled = false;
 			try
 			{
 				await this.RunUiOperationAsync(operation).ConfigureAwait(true);
 			}
 			finally
 			{
-				this.OpenBookButton.IsEnabled = true;
-				this.RenameBookButton.IsEnabled = true;
-				this.NewBookButton.IsEnabled = true;
-				this.ImportButton.IsEnabled = true;
 				this.bookMutationInProgress = false;
 				this.SetlistEntries.CanReorderItems = this.editingSetlist;
 				this.UpdateSetlistEditorControls();

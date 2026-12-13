@@ -1,6 +1,5 @@
 #region Using Directives
 
-using System.Globalization;
 using Menees.Chords.Book.Application;
 using Menees.Chords.Db;
 
@@ -13,24 +12,26 @@ public sealed partial class DisplaySettingsPage : ContentPage
 	#region Private Data
 
 	private const int PagePadding = 16;
-	private const int PreviewHeight = 240;
-	private const int ControlSpacing = 12;
+	private const int PreviewHeight = 320;
+	private const int ControlSpacing = 10;
 
 	private readonly BookSession session;
 	private readonly Guid? songId;
+	private readonly DisplayProfile bookDefaults;
+	private readonly DisplayOverride? deviceDefaults;
+	private readonly DisplaySettingsForm portable;
+	private readonly DisplaySettingsForm local;
 	private readonly TaskCompletionSource<bool> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-	private readonly Picker theme = new() { Title = "Chart theme", ItemsSource = new[] { "Default", "Light", "Dark" } };
-	private readonly Microsoft.Maui.Controls.Entry size = new() { Keyboard = Keyboard.Numeric };
-	private readonly Microsoft.Maui.Controls.Entry spacing = new() { Keyboard = Keyboard.Numeric };
-	private readonly Picker columns = new() { Title = "Columns", ItemsSource = new[] { "Automatic (fill width)", "1", "2", "3", "4" } };
-	private readonly CheckBox diagrams = new();
-	private readonly Picker notation = new() { Title = "Chord notation", ItemsSource = new[] { "Letter", "Nashville", "Roman" } };
-	private readonly Label status = new();
+	private readonly RadioButton bookScope = new() { IsChecked = true };
+	private readonly RadioButton deviceScope = new();
+	private readonly Label scopeDescription = new();
+	private readonly Label status = new() { IsVisible = false };
 	private readonly WebView preview = new() { HeightRequest = PreviewHeight };
+	private readonly FluentIconButton reset = new() { Icon = "ArrowReset", Description = "Clear Overrides in This Scope" };
 	private readonly IDispatcherTimer previewTimer;
-	private readonly string[] originalValues;
 	private bool busy;
 	private bool leaving;
+	private bool localSaved;
 
 	#endregion
 
@@ -40,53 +41,55 @@ public sealed partial class DisplaySettingsPage : ContentPage
 	{
 		this.session = session;
 		this.songId = songId;
-		DisplayProfile profile = session.GetDisplaySettings(songId);
-		this.theme.SelectedItem = profile.Theme;
-		this.size.Text = profile.FontSize.ToString(CultureInfo.CurrentCulture);
-		this.spacing.Text = profile.LineSpacing.ToString(CultureInfo.CurrentCulture);
-		this.columns.SelectedIndex = profile.AutoColumns ? 0 : profile.Columns;
-		this.diagrams.IsChecked = profile.ShowChords;
-		this.notation.SelectedItem = profile.NotationSystem;
-		FluentIconButton save = new() { Icon = "Save", Description = "Save" };
-		save.Clicked += async (_, _) => await this.SaveAsync(false).ConfigureAwait(true);
-		FluentIconButton reset = new() { Icon = "ArrowReset", Description = "Reset to Book Defaults", IsVisible = songId.HasValue };
-		reset.Clicked += async (_, _) => await this.SaveAsync(true).ConfigureAwait(true);
-		FluentIconButton cancel = new() { Icon = "ArrowLeft", Description = "Back" };
-		cancel.Clicked += async (_, _) => await this.CloseAsync(false).ConfigureAwait(true);
-		ScrollView body = new()
+		ChordDatabase database = session.Database ?? throw new InvalidOperationException("No book is open.");
+		this.bookDefaults = database.BookSettings.DefaultDisplayProfile;
+		DisplayOverride? localPatch = session.GetDeviceDisplayOverride(songId);
+		this.deviceDefaults = songId.HasValue ? session.GetDeviceDisplayOverride(null) : null;
+		DisplayOverride? portablePatch = songId is Guid id
+			? database.Songs.Single(song => song.Id == id).DisplayOverride : FromProfile(this.bookDefaults);
+		DisplayProfile inheritance = DisplaySettingsResolver.Resolve(this.bookDefaults, this.deviceDefaults);
+		this.portable = new(portablePatch, inheritance, sparse: songId.HasValue);
+		this.local = new(localPatch, DisplaySettingsResolver.Resolve(inheritance, songId.HasValue ? portablePatch : null), sparse: true);
+		this.bookScope.Content = songId.HasValue ? "Song in This Book" : "Book Defaults";
+		this.bookScope.Margin = new Thickness(0, 0, ControlSpacing, 0);
+		this.deviceScope.Content = songId.HasValue ? "Song on This Device" : "This Device";
+		FlexLayout scopes = new()
 		{
-			Content = new VerticalStackLayout
+			Margin = new Thickness(PagePadding, 0),
+			Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap,
+			Children = { this.bookScope, this.deviceScope },
+		};
+		RadioButtonGroup.SetGroupName(scopes, "DisplaySettingsScope");
+		this.UpdateScope();
+
+		FluentIconButton save = new() { Icon = "Save", Description = "Save" };
+		save.Clicked += async (_, _) => await this.SaveAsync().ConfigureAwait(true);
+		this.reset.Clicked += (_, _) => this.CurrentForm.ClearOverrides();
+		FluentIconButton back = new() { Icon = "ArrowLeft", Description = "Back" };
+		back.Clicked += async (_, _) => await this.CloseAsync().ConfigureAwait(true);
+		VerticalStackLayout form = new()
+		{
+			Padding = PagePadding,
+			Spacing = ControlSpacing,
+			Children =
 			{
-				Padding = PagePadding,
-				Spacing = ControlSpacing,
-				Children =
-				{
-					new Label { Text = "Text sheets only. PDF appearance is unchanged. Default theme follows the device theme." },
-					this.theme, new Label { Text = "Text size (8–72 px)" }, this.size,
-					new Label { Text = "Line spacing (0.5–3)" }, this.spacing, this.columns,
-					new HorizontalStackLayout
-					{
-						Children = { this.diagrams, new Label { Text = "Show chord diagrams", VerticalOptions = LayoutOptions.Center } },
-					},
-					this.notation, new Label { Text = "Live preview" }, this.preview, this.status,
-				},
+				this.scopeDescription, this.portable, this.local, this.status,
+				new Label { Text = "Preview on This Device" }, this.preview,
 			},
 		};
-		this.originalValues = this.ReadValues();
-		this.Content = ScreenLayout.Create(songId.HasValue ? "Song Display" : "Book Display Defaults", body, cancel, save, reset);
+		string title = songId.HasValue ? "Song Display Settings" : "Display Settings";
+		Grid body = new() { RowDefinitions = [new(GridLength.Auto), new(GridLength.Star)] };
+		body.Add(scopes);
+		body.Add(new ScrollView { Content = form }, 0, 1);
+		this.Content = ScreenLayout.Create(title, body, back, save, this.reset);
+
 		this.previewTimer = this.Dispatcher.CreateTimer();
 		this.previewTimer.Interval = TimeSpan.FromMilliseconds(200);
-		this.previewTimer.Tick += (_, _) =>
-		{
-			this.previewTimer.Stop();
-			this.RefreshPreview();
-		};
-		this.size.TextChanged += this.HandlePreviewChanged;
-		this.spacing.TextChanged += this.HandlePreviewChanged;
-		this.theme.SelectedIndexChanged += this.HandlePreviewChanged;
-		this.columns.SelectedIndexChanged += this.HandlePreviewChanged;
-		this.notation.SelectedIndexChanged += this.HandlePreviewChanged;
-		this.diagrams.CheckedChanged += this.HandlePreviewChanged;
+		this.previewTimer.IsRepeating = false;
+		this.previewTimer.Tick += (_, _) => this.RefreshPreview();
+		this.deviceScope.CheckedChanged += (_, _) => this.UpdateScope();
+		this.portable.Changed += this.HandlePreviewChanged;
+		this.local.Changed += this.HandlePreviewChanged;
 		this.Loaded += (_, _) => this.RefreshPreview();
 		this.Unloaded += (_, _) => this.previewTimer.Stop();
 	}
@@ -95,11 +98,27 @@ public sealed partial class DisplaySettingsPage : ContentPage
 
 	#endregion
 
+	#region Internal API
+
+	internal bool PortableSaved { get; private set; }
+
+	#endregion
+
+	#region Private Properties
+
+	private DisplaySettingsForm CurrentForm => this.deviceScope.IsChecked ? this.local : this.portable;
+
+	private bool HasChanges => this.portable.HasChanges || this.local.HasChanges;
+
+	private bool HasSaved => this.PortableSaved || this.localSaved;
+
+	#endregion
+
 	#region Protected Methods
 
 	protected override bool OnBackButtonPressed()
 	{
-		_ = this.CloseAsync(false);
+		_ = this.CloseAsync();
 		return true;
 	}
 
@@ -107,16 +126,32 @@ public sealed partial class DisplaySettingsPage : ContentPage
 
 	#region Private Methods
 
-	private DisplayProfile ReadProfile() => new()
+	private static DisplayOverride FromProfile(DisplayProfile profile) => new()
 	{
-		Theme = (string?)this.theme.SelectedItem ?? "Default",
-		FontSize = double.Parse(this.size.Text, CultureInfo.CurrentCulture),
-		LineSpacing = double.Parse(this.spacing.Text, CultureInfo.CurrentCulture),
-		Columns = Math.Max(1, this.columns.SelectedIndex),
-		AutoColumns = this.columns.SelectedIndex == 0,
-		ShowChords = this.diagrams.IsChecked,
-		NotationSystem = (string?)this.notation.SelectedItem ?? "Letter",
+		Theme = profile.Theme,
+		FontFamily = profile.FontFamily,
+		FontSize = profile.FontSize,
+		LineSpacing = profile.LineSpacing,
+		Columns = profile.Columns,
+		AutoColumns = profile.AutoColumns,
+		ShowChords = profile.ShowChords,
+		NotationSystem = profile.NotationSystem,
 	};
+
+	private void UpdateScope()
+	{
+		bool localScope = this.deviceScope.IsChecked;
+		this.portable.IsVisible = !localScope;
+		this.local.IsVisible = localScope;
+		this.reset.IsVisible = localScope || this.songId.HasValue;
+		this.scopeDescription.Text = (this.songId.HasValue, localScope) switch
+		{
+			(true, true) => "Overrides for this song on this device.",
+			(true, false) => "Overrides for this song that sync with the book.",
+			(false, true) => "Overrides for the books you open on this device.",
+			_ => "Defaults for text sheets that sync with this book.",
+		};
+	}
 
 	private void HandlePreviewChanged(object? sender, EventArgs e)
 	{
@@ -124,11 +159,22 @@ public sealed partial class DisplaySettingsPage : ContentPage
 		this.previewTimer.Start();
 	}
 
+	private DisplayProfile ReadBookDefaults(DisplayOverride patch)
+	{
+		DisplayProfile profile = DisplaySettingsResolver.Resolve(this.bookDefaults, patch);
+		SongDisplaySettings.Validate(profile);
+		return profile;
+	}
+
 	private void RefreshPreview()
 	{
 		try
 		{
-			DisplayProfile profile = this.ReadProfile();
+			DisplayOverride portablePatch = this.portable.ReadPatch();
+			DisplayOverride localPatch = this.local.ReadPatch();
+			DisplayProfile profile = this.songId.HasValue
+				? DisplaySettingsResolver.Resolve(this.bookDefaults, this.deviceDefaults, portablePatch, localPatch)
+				: DisplaySettingsResolver.Resolve(this.ReadBookDefaults(portablePatch), localPatch);
 			if (profile.Theme == "Default")
 			{
 				var app = global::Microsoft.Maui.Controls.Application.Current!;
@@ -137,47 +183,71 @@ public sealed partial class DisplaySettingsPage : ContentPage
 			}
 
 			this.preview.Source = new HtmlWebViewSource { Html = SongDisplaySettings.RenderPreview(profile) };
-			this.status.Text = string.Empty;
+			this.status.IsVisible = false;
 		}
 		catch (Exception exception) when (exception is ArgumentException or FormatException or OverflowException)
 		{
-			this.status.Text = exception.Message;
+			this.ShowError(exception.Message);
 		}
 	}
 
-	private async Task SaveAsync(bool reset)
+	private void ShowError(string message)
+	{
+		this.status.Text = message;
+		this.status.IsVisible = true;
+	}
+
+	private async Task SaveAsync()
 	{
 		if (!this.busy)
 		{
 			this.busy = true;
+			this.IsEnabled = false;
+			this.previewTimer.Stop();
 			try
 			{
-				DisplayProfile? profile = reset ? null : this.ReadProfile();
-				await this.session.SaveDisplaySettingsAsync(this.songId, profile).ConfigureAwait(true);
-				await this.Navigation.PopAsync().ConfigureAwait(true);
-				this.completion.TrySetResult(true);
+				DisplayOverride portablePatch = this.portable.ReadPatch();
+				DisplayOverride localPatch = this.local.ReadPatch();
+				SongDisplaySettings.ValidateOverride(localPatch);
+
+				if (this.portable.HasChanges)
+				{
+					if (this.songId is Guid song)
+					{
+						await this.session.SaveSongDisplayOverrideAsync(song, portablePatch).ConfigureAwait(true);
+					}
+					else
+					{
+						await this.session.SaveBookDisplayDefaultsAsync(this.ReadBookDefaults(portablePatch)).ConfigureAwait(true);
+					}
+
+					this.PortableSaved = true;
+					this.portable.AcceptChanges(portablePatch);
+				}
+
+				if (this.local.HasChanges)
+				{
+					this.session.SaveDeviceDisplayOverride(this.songId, localPatch);
+					this.localSaved = true;
+					this.local.AcceptChanges(localPatch);
+				}
+
+				await this.LeaveAsync().ConfigureAwait(true);
 			}
 			catch (Exception exception) when (exception is ArgumentException or FormatException or OverflowException
 				or IOException or UnauthorizedAccessException)
 			{
-				this.status.Text = exception.Message;
+				this.ShowError(this.PortableSaved ? "Book settings saved. " + exception.Message : exception.Message);
 			}
 			finally
 			{
+				this.IsEnabled = true;
 				this.busy = false;
 			}
 		}
 	}
 
-	private string[] ReadValues() =>
-	[
-		this.theme.SelectedIndex.ToString(CultureInfo.InvariantCulture),
-		this.size.Text ?? string.Empty, this.spacing.Text ?? string.Empty,
-		this.columns.SelectedIndex.ToString(CultureInfo.InvariantCulture), this.diagrams.IsChecked.ToString(),
-		this.notation.SelectedIndex.ToString(CultureInfo.InvariantCulture),
-	];
-
-	private async Task CloseAsync(bool saved)
+	private async Task CloseAsync()
 	{
 		if (!this.busy && !this.leaving)
 		{
@@ -185,15 +255,7 @@ public sealed partial class DisplaySettingsPage : ContentPage
 			this.IsEnabled = false;
 			try
 			{
-				await ScreenNavigation.LeaveEditorAsync(
-					this,
-					!this.ReadValues().SequenceEqual(this.originalValues),
-					() => this.SaveAsync(false),
-					async () =>
-					{
-						await this.Navigation.PopAsync().ConfigureAwait(true);
-						this.completion.TrySetResult(saved);
-					}).ConfigureAwait(true);
+				await ScreenNavigation.LeaveEditorAsync(this, this.HasChanges, this.SaveAsync, this.LeaveAsync).ConfigureAwait(true);
 			}
 			finally
 			{
@@ -201,6 +263,12 @@ public sealed partial class DisplaySettingsPage : ContentPage
 				this.leaving = false;
 			}
 		}
+	}
+
+	private async Task LeaveAsync()
+	{
+		await this.Navigation.PopAsync().ConfigureAwait(true);
+		this.completion.TrySetResult(this.HasSaved);
 	}
 
 	#endregion

@@ -20,6 +20,15 @@ public partial class MainPage
 
 	#region Private Methods
 
+	private async void HandleOneDriveClicked(object? sender, EventArgs e)
+		=> await this.RunBookMutationAsync(async () =>
+		{
+			CloudSyncPage page = new(this.session, new WindowsOneDriveConnection());
+			await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
+			await page.Completion.ConfigureAwait(true);
+			this.RefreshSongs("OneDrive review closed.");
+		}).ConfigureAwait(true);
+
 	private void HandlePerformanceLockClicked(object? sender, EventArgs e)
 	{
 		this.SetPerformanceLocked(!this.performanceLocked);
@@ -122,114 +131,6 @@ public partial class MainPage
 			}).ConfigureAwait(true);
 		}
 	}
-
-	private async void HandleBookActionsClicked(object? sender, EventArgs e)
-		=> await this.RunBookMutationAsync(async () =>
-		{
-			string[] actions = ["Resume Last Performance", "Rename Book", "Review Folder Changes", "Display Defaults",
-				"Metronome Defaults", "Editor Defaults", "Instruments", "Keyboard and Pedals", "Backup and Restore", "Validate Book",
-				"OneDrive", "File Associations", "Appearance"];
-			string? action = await this.DisplayActionSheetAsync("Options", "Cancel", null, actions)
-				.ConfigureAwait(true);
-			if (action == "Appearance")
-			{
-				string? theme = await this.DisplayActionSheetAsync("App appearance", "Cancel", null, "System", "Light", "Dark").ConfigureAwait(true);
-				if (global::Microsoft.Maui.Controls.Application.Current is App app && theme is "System" or "Light" or "Dark")
-				{
-					app.SetTheme(theme switch { "Light" => AppTheme.Light, "Dark" => AppTheme.Dark, _ => AppTheme.Unspecified });
-				}
-			}
-			else if (action == "File Associations")
-			{
-				await WindowsFileAssociations.ConfigureAsync().ConfigureAwait(true);
-				this.Status.Text = "Choose Menees ChordBook for .cho files in Windows Default apps.";
-			}
-			else if (action == "OneDrive")
-			{
-				CloudSyncPage page = new(this.session, new WindowsOneDriveConnection());
-				await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
-				await page.Completion.ConfigureAwait(true);
-				this.RefreshSongs("OneDrive review closed.");
-				this.RefreshSetlists();
-			}
-			else if (action == "Backup and Restore")
-			{
-				BookBackupPage page = new(this.session, this.picker);
-				await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
-				if (await page.Completion.ConfigureAwait(true))
-				{
-					this.RefreshSongs("Restored book opened.");
-				}
-			}
-			else if (action == "Validate Book")
-			{
-				BookIntegrityPage page = new(this.session);
-				await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
-				await page.Completion.ConfigureAwait(true);
-			}
-			else if (action == "Resume Last Performance")
-			{
-				PerformanceResume? resume = await this.performanceStore.LoadAsync(this.session.Database!).ConfigureAwait(true);
-				if (resume is null)
-				{
-					this.Status.Text = "No saved performance is available for the current songs and setlists.";
-				}
-				else
-				{
-					Dictionary<Guid, SongRow> rows = this.allSongs.ToDictionary(song => song.Id);
-					SongRow[] songs = [.. resume.SongIds.Select(id => rows[id])];
-					this.metronome.Stop();
-					this.performanceSetlistId = resume.SetlistId;
-					this.performanceEntryIds = resume.EntryIds;
-					await this.ShowSongAsync(songs[resume.Index], songs, resume.Index, resume.Name).ConfigureAwait(true);
-				}
-			}
-			else if (action == "Keyboard and Pedals")
-			{
-				PerformanceInputPage page = new(this.session);
-				await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
-				await page.Completion.ConfigureAwait(true);
-			}
-			else if (action == "Instruments")
-			{
-				InstrumentSettingsPage page = new(this.session);
-				await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
-				await page.Completion.ConfigureAwait(true);
-			}
-			else if (action == "Metronome Defaults")
-			{
-				MetronomePage page = new(null, this.session, this.metronome);
-				await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
-				await page.Completion.ConfigureAwait(true);
-			}
-			else if (action == "Editor Defaults")
-			{
-				EditorSettingsPage page = new(this.session);
-				await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
-				await page.Completion.ConfigureAwait(true);
-			}
-			else if (action == "Display Defaults")
-			{
-				DisplaySettingsPage page = new(this.session, null);
-				await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
-				await page.Completion.ConfigureAwait(true);
-			}
-			else if (action == "Rename Book")
-			{
-				await this.RenameCurrentBookAsync().ConfigureAwait(true);
-			}
-			else if (action == "Review Folder Changes")
-			{
-				this.Status.Text = "Checking the book folder…";
-				var preview = await this.session.PreviewReconcileAsync().ConfigureAwait(true);
-				BookReconciliationPage page = new(this.session, preview);
-				await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
-				if (await page.Completion.ConfigureAwait(true))
-				{
-					this.RefreshCatalogAfterEdit("Reviewed folder changes applied.");
-				}
-			}
-		}).ConfigureAwait(true);
 
 	private async void HandleNewSongClicked(object? sender, EventArgs e)
 		=> await this.RunBookMutationAsync(async () =>
@@ -597,8 +498,8 @@ public partial class MainPage
 		this.SetlistEditorToolbar.IsEnabled = !this.bookMutationInProgress;
 		this.ManagementBookToolbar.IsVisible = !editing || this.selectingSongs;
 		this.ManagementTabs.IsVisible = this.ManagementTabs.IsEnabled = !editing;
-		this.OpenBookButton.IsEnabled = this.NewBookButton.IsEnabled = this.RenameBookButton.IsEnabled
-			= this.ImportButton.IsEnabled = !editing && !this.bookMutationInProgress;
+		this.OpenBookButton.IsEnabled = this.NewBookButton.IsEnabled = this.ImportButton.IsEnabled
+			= this.OptionsButton.IsEnabled = this.OneDriveButton.IsEnabled = !editing && !this.bookMutationInProgress;
 		this.NewSongButton.IsEnabled = !editing && !this.selectingSongs && !this.bookMutationInProgress;
 		this.UpdateBackButton();
 	}
@@ -800,20 +701,27 @@ public partial class MainPage
 				"Song", "Cancel", null, "Edit Song", "Manage Sheets", "Display Settings", "Instrument Settings")
 				.ConfigureAwait(true);
 			bool saved = false;
+			bool refreshCatalog = true;
 			if (action == "Instrument Settings")
 			{
 				SetlistEntrySettings? entry = this.performanceSetlistId is Guid listId && this.currentSongIndex >= 0
 					&& this.currentSongIndex < this.performanceEntryIds.Count
 					? this.session.GetSetlistEntrySettings(listId, this.performanceEntryIds[this.currentSongIndex]) : null;
-				InstrumentSettingsPage page = new(this.session, songId, entry);
+				SongInstrumentSettingsPage page = new(this.session, songId, entry, this.instrumentOverride);
 				await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
 				saved = await page.Completion.ConfigureAwait(true);
+				if (saved && entry is not null
+					&& this.session.GetSetlistEntrySettings(entry.SetlistId, entry.EntryId).InstrumentProfileId != entry.InstrumentProfileId)
+				{
+					this.instrumentOverride = null;
+				}
 			}
 			else if (action == "Display Settings")
 			{
 				DisplaySettingsPage page = new(this.session, songId);
 				await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
 				saved = await page.Completion.ConfigureAwait(true);
+				refreshCatalog = page.PortableSaved;
 			}
 			else if (action == "Edit Song")
 			{
@@ -833,12 +741,33 @@ public partial class MainPage
 			if (saved)
 			{
 				bool performing = this.PerformanceSurface.IsVisible;
-				this.RefreshCatalogAfterEdit("Song saved.");
+				if (refreshCatalog)
+				{
+					this.RefreshCatalogAfterEdit("Song saved.", refreshSetlistOverview: action != "Instrument Settings");
+					if (performing)
+					{
+						Dictionary<Guid, SongRow> songs = this.allSongs.ToDictionary(song => song.Id);
+						this.performanceSongs = (SongRow[])[.. this.performanceSongs.Select(song => songs[song.Id])];
+					}
+				}
+				else
+				{
+					this.Status.Text = "Display settings saved on this device.";
+					if (!performing)
+					{
+						this.songListPosition.Restore(this.SongList);
+					}
+				}
+
 				if (performing)
 				{
-					Dictionary<Guid, SongRow> songs = this.allSongs.ToDictionary(song => song.Id);
-					this.performanceSongs = (SongRow[])[.. this.performanceSongs.Select(song => songs[song.Id])];
-					await this.ShowSongAsync(songs[songId], this.performanceSongs, this.currentSongIndex, this.performanceContextName).ConfigureAwait(true);
+					SongRow current = this.performanceSongs[this.currentSongIndex];
+					await this.ShowSongAsync(
+						current,
+						this.performanceSongs,
+						this.currentSongIndex,
+						this.performanceContextName,
+						displayOnly: action is "Display Settings" or "Instrument Settings").ConfigureAwait(true);
 				}
 			}
 			else if (!this.PerformanceSurface.IsVisible)
@@ -847,7 +776,7 @@ public partial class MainPage
 			}
 		}).ConfigureAwait(true);
 
-	private void RefreshCatalogAfterEdit(string status)
+	private void RefreshCatalogAfterEdit(string status, bool refreshSetlistOverview = true)
 	{
 		this.songListPosition.Capture(this.SongList, onlyIfEmpty: true);
 		if (this.selectingSongs)
@@ -861,7 +790,15 @@ public partial class MainPage
 			this.ApplyFilterCore(this.SongSearch.Text, preserveScroll: true);
 		}
 
-		this.RefreshSetlists();
+		if (refreshSetlistOverview)
+		{
+			this.RefreshSetlists();
+		}
+		else if (this.currentSetlist is not null)
+		{
+			this.RefreshSelectedSetlist();
+		}
+
 		this.Status.Text = status;
 		if (!this.PerformanceSurface.IsVisible)
 		{

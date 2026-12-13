@@ -24,5 +24,9 @@ public sealed record SongCatalogItem(
 
 	public string Tags { get; init; } = string.Empty;
 
+	public string Instruments { get; init; } = string.Empty;
+
+	public IReadOnlyDictionary<string, string>? AdditionalMetadata { get; init; }
+
 	public string Indicators { get; init; } = string.Empty;
 }

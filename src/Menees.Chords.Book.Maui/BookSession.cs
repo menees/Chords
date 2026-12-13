@@ -41,6 +41,7 @@ public sealed partial class BookSession : IDisposable
 	{
 		this.application = application;
 		this.DeviceId = deviceId ?? GetOrCreateDeviceId();
+		this.deviceSettings = LoadDeviceSettings(this.DeviceSettingsKey);
 		this.Instruments = new(application);
 		this.Input = new(application);
 		this.SettingsTransfer = new(application);
@@ -283,9 +284,20 @@ public sealed partial class BookSession : IDisposable
 		Guid? sheetOverride = null,
 		CancellationToken cancellationToken = default)
 	{
+		DeviceSettingsOverride? deviceOverride = this.deviceSettings;
 		BookSongPresentation presentation = await Task.Run(
 			() => this.application.GetPresentationAsync(
-				songId, setlistId, entryId, this.ActiveInstrumentId, notationOverride, transposeOffset, instrumentOverride, sheetOverride, cancellationToken),
+				songId,
+				setlistId,
+				entryId,
+				this.ActiveInstrumentId,
+				notationOverride,
+				transposeOffset,
+				instrumentOverride,
+				sheetOverride,
+				deviceOverride,
+				this.GetDeviceDisplayOverride(songId),
+				cancellationToken),
 			cancellationToken).ConfigureAwait(false);
 		string? pdfPath = null;
 		if (presentation.MediaKind == MediaKind.Pdf && presentation.SongFileId is Guid fileId)

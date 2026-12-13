@@ -26,7 +26,7 @@ internal static class NativeSongMetadataSmoke
 		await session.SetSongTagsAsync([selectedIds[1]], ["Live", "Shared"]);
 		Guid archivedMember = session.Database.Setlists.First().Entries[0].SongId;
 		await session.SetSongsArchivedAsync([archivedMember], true);
-		Call(owner, "RefreshCatalogAfterEdit", "Synthetic archived member");
+		Call(owner, "RefreshCatalogAfterEdit", "Synthetic archived member", true);
 		Call(owner, "ShowManagementTab", true, false);
 		Call(owner, "OpenSetlist", listId);
 		string path = Path.Combine(session.DirectoryPath!, "database.json");
@@ -109,7 +109,7 @@ internal static class NativeSongMetadataSmoke
 		Check(ids.All(id => session.Database.Songs.Single(song => song.Id == id).Tags.Count == 0), "Empty Apply did not remove all tags");
 		Check(System.Text.Json.JsonSerializer.Serialize(session.Database.SongFiles) == files, "Editing tags changed source records");
 		await session.SetSongsArchivedAsync([archivedMember], false);
-		Call(owner, "RefreshCatalogAfterEdit", "Synthetic archived member restored");
+		Call(owner, "RefreshCatalogAfterEdit", "Synthetic archived member restored", true);
 		owner.FindByName<ArchiveToggle>("ShowArchived").IsChecked = false;
 		Call(owner, "ShowManagementTab", true, false);
 		Call(owner, "OpenSetlist", listId);
@@ -143,12 +143,13 @@ internal static class NativeSongMetadataSmoke
 
 		SongFilesPage sheets = new(songId, session, null!);
 		await owner.Navigation.PushAsync(sheets, false);
-		var duplicate = sheets.FindByName<FluentIconButton>("duplicate");
+		var duplicate = sheets.FindByName<FluentIconSplitButton>("copy");
 		var files = sheets.FindByName<Microsoft.Maui.Controls.CollectionView>("files");
 		Check(!duplicate.IsEnabled, "Duplicate is enabled without a sheet selection");
 		files.SelectedItem = ((IEnumerable<SongFileRow>)files.ItemsSource).Single(row => row.Id == sourceId);
 		Check(duplicate.IsEnabled, "Duplicate is disabled for a selected sheet");
-		((IButtonController)duplicate).SendClicked();
+		var duplicatePeer = FrameworkElementAutomationPeer.CreatePeerForElement((SplitButton)duplicate.Handler!.PlatformView!);
+		((IInvokeProvider)duplicatePeer.GetPattern(PatternInterface.Invoke)).Invoke();
 		await WaitAsync(() => files.SelectedItem is SongFileRow row && row.Id != sourceId && duplicate.IsEnabled);
 		SongFileRow copy = (SongFileRow)files.SelectedItem!;
 		Check(copy.Name.StartsWith("Copy of ") && !copy.IsArchived && copy.CanEdit, "Duplicate is not an editable independent sheet");
@@ -574,16 +575,12 @@ internal static class NativeSongMetadataSmoke
 	{
 		foreach (bool longNames in new[] { false, true })
 		{
-			EditorSettingsPage settings = new(session);
-			await owner.Navigation.PushAsync(settings, false);
+			var settings = await OpenAppEditorOptionsAsync(owner);
 			var choice = Elements(settings).OfType<Microsoft.Maui.Controls.CheckBox>().Single();
 			choice.IsChecked = longNames;
 			((IButtonController)Elements(settings).OfType<FluentIconButton>().Single(button => button.Description == "Save")).SendClicked();
-			Check(await settings.Completion && session.Database!.BookSettings.UseLongChordProDirectiveNames == longNames,
-				"Editor defaults were not saved");
-			EditorSettingsPage reopened = new(session);
-			Check(Elements(reopened).OfType<Microsoft.Maui.Controls.CheckBox>().Single().IsChecked == longNames,
-				"Reopened editor defaults lost the selection");
+			await CloseOptionsMenuAsync(owner);
+			Check(session.Database!.BookSettings.UseLongChordProDirectiveNames == longNames, "Editor defaults were not saved");
 			SongEditorPage editor = new(session);
 			await owner.Navigation.PushAsync(editor, false);
 			await WaitAsync(() => EditorField(editor, "ready") is true);

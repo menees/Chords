@@ -199,6 +199,42 @@ public sealed class SyncReportingTests
 	}
 
 	[TestMethod]
+	public async Task InstrumentOnlyChangesReportSongAssignmentsAndSetlistEntryChoicesWithoutTransferringSheets()
+	{
+		var token = this.TestContext.CancellationToken;
+		using Fixture fixture = new();
+		await fixture.InitializeAsync(token);
+		InstrumentSettingsService instruments = new(fixture.App);
+		Guid bass = await instruments.SaveProfileAsync(null, "Bass Guitar", fixture.DeviceA, token);
+		Guid list = await fixture.App.CreateSetlistAsync("Practice", fixture.DeviceA, token);
+		Guid entry = await fixture.App.AddSongToSetlistAsync(list, fixture.Song, fixture.DeviceA, token);
+		await fixture.SyncAsync(fixture.A, fixture.BookA, fixture.DeviceA, token);
+		fixture.BookB = await fixture.DownloadAsync(token);
+		await instruments.SaveSongSettingsAsync(
+			instruments.GetSongSettings(fixture.Song, bass), new(3, 0), fixture.DeviceA, cancellationToken: token);
+
+		SongFile file = fixture.App.Database!.SongFiles.Single();
+		string path = Path.Combine(fixture.A.GetDirectory(fixture.BookA), file.RelativePath);
+		using FileStream locked = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+		BookSyncResult upload = await fixture.SyncAsync(fixture.A, fixture.BookA, fixture.DeviceA, token);
+		upload.UploadedSheets.ShouldBe(0);
+		upload.Changes!.UploadedSetlists.ShouldBeEmpty();
+		upload.Changes.UploadedInstruments.Single().ShouldBe(new("Bass Guitar", "Synthetic song", false));
+		BookSyncChangeReport.Format(upload.Changes, completed: true).ShouldContain("Synthetic song · Bass Guitar");
+		BookSyncResult download = await fixture.SyncAsync(fixture.B, fixture.BookB!, fixture.DeviceB, token);
+		download.Changes!.DownloadedInstruments.Single().ShouldBe(upload.Changes.UploadedInstruments.Single());
+
+		SetlistEntrySettings original = fixture.App.GetSetlistEntrySettings(list, entry);
+		await instruments.SaveSongAndEntrySettingsAsync([], fixture.DeviceA, original, bass, cancellationToken: token);
+		upload = await fixture.SyncAsync(fixture.A, fixture.BookA, fixture.DeviceA, token);
+		upload.UploadedSheets.ShouldBe(0);
+		upload.Changes!.UploadedInstruments.Single().SetlistName.ShouldBe("Practice");
+		upload.Changes.UploadedSetlists.Single().Name.ShouldBe("Practice");
+		BookSyncChangeReport.Format(upload.Changes, completed: true).ShouldContain("Synthetic song · Bass Guitar · Setlist Practice");
+		(await fixture.PreviewAsync(fixture.A, fixture.BookA, fixture.DeviceA, token)).HasChanges.ShouldBeFalse();
+	}
+
+	[TestMethod]
 	public async Task UpdateThisDeviceReportsSetlistDownloadsAndDeletionsWithoutCloudWrites()
 	{
 		var token = this.TestContext.CancellationToken;

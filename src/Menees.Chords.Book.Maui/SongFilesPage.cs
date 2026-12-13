@@ -29,6 +29,18 @@ public sealed partial class SongFilesPage : ContentPage
 		this.session = session;
 		this.picker = picker;
 		this.InitializeComponent();
+		this.reveal.IsVisible = OperatingSystem.IsWindows();
+		bool hasDestination = session.Database!.Songs.Any(song => song.Id != songId && !song.IsArchived);
+		FluentMenuItem[] copyMenu =
+		[
+			new("Duplicate Sheet", () => this.HandleDuplicate(this, EventArgs.Empty)),
+			new(
+				"Copy To Another Song…",
+				() => this.HandleCopyToSong(this, EventArgs.Empty),
+				"Copy the selected sheet to another song in this book",
+				IsEnabled: hasDestination),
+		];
+		this.copy.MenuItems = copyMenu;
 		this.heading.Text = session.Database!.Songs.Single(song => song.Id == songId).Title + " — Sheets";
 		this.Refresh();
 	}
@@ -64,7 +76,7 @@ public sealed partial class SongFilesPage : ContentPage
 		SongFileRow? selected = this.files.SelectedItem as SongFileRow;
 		int index = selected is null ? -1 : this.rows.IndexOf(selected);
 		this.add.IsEnabled = !this.session.Database!.Songs.Single(song => song.Id == this.songId).IsArchived;
-		this.duplicate.IsEnabled = selected is not null;
+		this.copy.IsEnabled = selected is not null;
 		this.prefer.IsEnabled = selected is { IsArchived: false } && index > 0;
 		this.compare.IsEnabled = this.rows.Count == 2 || (selected is not null && this.rows.Count > 2);
 		this.compare.Opacity = this.compare.IsEnabled ? 1 : DisabledActionOpacity;
@@ -72,6 +84,7 @@ public sealed partial class SongFilesPage : ContentPage
 		this.up.IsEnabled = index > 0;
 		this.down.IsEnabled = index >= 0 && index + 1 < this.rows.Count;
 		this.rename.IsEnabled = selected is not null;
+		this.reveal.IsEnabled = selected is not null && this.session.DirectoryPath is not null;
 		this.archive.IsEnabled = selected is { IsRecoveryVersion: false };
 		this.archive.SetIcon(
 			selected is { IsArchived: true } ? "ArchiveArrowBack" : "Archive",
@@ -101,6 +114,29 @@ public sealed partial class SongFilesPage : ContentPage
 			},
 			() => duplicateId).ConfigureAwait(true);
 	}
+
+	private async void HandleCopyToSong(object? sender, EventArgs e)
+		=> await this.RunAsync(async () =>
+		{
+			SongFileRow selected = (SongFileRow)this.files.SelectedItem;
+			SheetCopyPage.Destination? destination = await SheetCopyPage.ChooseAsync(this, this.session, this.songId, selected.Name).ConfigureAwait(true);
+			if (destination is not null)
+			{
+				await this.session.CopySongFileToSongAsync(this.songId, selected.Id, destination.Id).ConfigureAwait(true);
+				this.status.Text = $"Copied {selected.Name} to {destination.Title}.";
+			}
+
+			return destination is not null;
+		}).ConfigureAwait(true);
+
+	private async void HandleReveal(object? sender, EventArgs e)
+		=> await this.RunAsync(async () =>
+		{
+			SongFileRow selected = (SongFileRow)this.files.SelectedItem;
+			string folder = this.session.DirectoryPath ?? throw new InvalidOperationException("The book folder is unavailable.");
+			await this.picker.ShowFileInExplorerAsync(Path.Combine(folder, selected.ManagedFileName), CancellationToken.None).ConfigureAwait(true);
+			return false;
+		}).ConfigureAwait(true);
 
 	private async void HandlePrefer(object? sender, EventArgs e) => await this.MoveAsync(1, relative: false).ConfigureAwait(true);
 
@@ -210,8 +246,11 @@ public sealed partial class SongFilesPage : ContentPage
 			Guid? selectedId = (this.files.SelectedItem as SongFileRow)?.Id;
 			try
 			{
-				this.changed |= await operation().ConfigureAwait(true);
-				this.Refresh(newSelection?.Invoke() ?? selectedId);
+				if (await operation().ConfigureAwait(true))
+				{
+					this.changed = true;
+					this.Refresh(newSelection?.Invoke() ?? selectedId);
+				}
 			}
 #pragma warning disable CA1031 // Report file operations at the UI boundary and retain the open management view.
 			catch (Exception exception)

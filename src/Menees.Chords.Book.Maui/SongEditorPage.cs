@@ -30,6 +30,7 @@ public sealed partial class SongEditorPage : ContentPage
 	private bool previewRunning;
 	private bool previewPending;
 	private int editVersion;
+	private DisplayProfile? previewProfile;
 
 	#endregion
 
@@ -201,7 +202,8 @@ public sealed partial class SongEditorPage : ContentPage
 					this.previewPending = false;
 					int version = this.editVersion;
 					string source = await this.editor.GetPreviewTextAsync(this.lifetime.Token).ConfigureAwait(true);
-					DisplayProfile profile = this.session.GetDisplaySettings(this.original.SongId == Guid.Empty ? null : this.original.SongId);
+					DisplayProfile profile = this.previewProfile ??= this.session.GetEffectiveDisplaySettings(
+						this.original.SongId == Guid.Empty ? null : this.original.SongId);
 					string html = await Task.Run(() => SongDisplaySettings.Render(Document.Parse(source), profile, responsivePages: false), this.lifetime.Token)
 						.ConfigureAwait(true);
 					if (!this.closed && version == this.editVersion && this.showPreview.IsChecked)

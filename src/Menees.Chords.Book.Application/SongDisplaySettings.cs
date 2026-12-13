@@ -11,18 +11,16 @@ namespace Menees.Chords.Book.Application;
 
 public static class SongDisplaySettings
 {
+	#region Private Data
+
+	private static readonly CssFontFamily Monospace = CssFontFamily.Parse("var(--monospace-font-family)");
+	private static readonly CssFontFamily Serif = CssFontFamily.FromName("serif");
+
+	#endregion
+
 	#region Public Methods
 
-	public static DisplayProfile Resolve(DisplayProfile defaults, DisplayOverride? patch) => new()
-	{
-		Theme = patch?.Theme ?? defaults.Theme,
-		FontSize = patch?.FontSize ?? defaults.FontSize,
-		LineSpacing = patch?.LineSpacing ?? defaults.LineSpacing,
-		Columns = patch?.Columns ?? defaults.Columns,
-		AutoColumns = patch?.AutoColumns ?? defaults.AutoColumns,
-		ShowChords = patch?.ShowChords ?? defaults.ShowChords,
-		NotationSystem = patch?.NotationSystem ?? defaults.NotationSystem,
-	};
+	public static DisplayProfile Resolve(DisplayProfile defaults, DisplayOverride? patch) => DisplaySettingsResolver.Resolve(defaults, patch);
 
 	public static void Validate(DisplayProfile profile)
 	{
@@ -35,15 +33,18 @@ public static class SongDisplaySettings
 		if (!double.IsFinite(profile.FontSize) || profile.FontSize is < MinimumSize or > MaximumSize
 			|| !double.IsFinite(profile.LineSpacing) || profile.LineSpacing is < MinimumSpacing or > MaximumSpacing
 			|| profile.Columns is < 1 or > MaximumColumns || profile.Theme is not ("Default" or "Light" or "Dark")
-			|| profile.NotationSystem is not ("Letter" or "Nashville" or "Roman"))
+			|| !Enum.IsDefined(profile.FontFamily) || profile.NotationSystem is not ("Letter" or "Nashville" or "Roman"))
 		{
-			throw new ArgumentException("Use 8–72 px text, 0.5–3 spacing, 1–4 columns, Default/Light/Dark theme and Letter/Nashville/Roman notation.");
+			throw new ArgumentException("Use 8–72 px text, 0.5–3 spacing, 1–4 columns and a listed theme, font and notation.");
 		}
 	}
+
+	public static void ValidateOverride(DisplayOverride? patch) => Validate(Resolve(new(), patch));
 
 	public static DisplayOverride CreatePatch(DisplayProfile profile, DisplayProfile defaults) => new()
 	{
 		Theme = profile.Theme == defaults.Theme ? null : profile.Theme,
+		FontFamily = profile.FontFamily == defaults.FontFamily ? null : profile.FontFamily,
 		FontSize = profile.FontSize == defaults.FontSize ? null : profile.FontSize,
 		LineSpacing = profile.LineSpacing == defaults.LineSpacing ? null : profile.LineSpacing,
 		Columns = profile.Columns == defaults.Columns ? null : profile.Columns,
@@ -76,6 +77,12 @@ public static class SongDisplaySettings
 			KeyboardDiagramMode = profile.ShowChords ? ChordDiagramMode.Image : ChordDiagramMode.None,
 		};
 		options.DefaultTextStyle.FontSize = CssSize.Parse(FormattableString.Invariant($"{profile.FontSize}px"));
+		options.DefaultTextStyle.FontFamily = profile.FontFamily switch
+		{
+			DisplayFontFamily.Monospace => Monospace,
+			DisplayFontFamily.Serif => Serif,
+			_ => null,
+		};
 		string theme = profile.Theme switch { "Light" => "light", "Dark" => "dark", _ => "light dark" };
 		int maximumColumns = profile.AutoColumns ? 0 : profile.Columns;
 		string css = FormattableString.Invariant($"<style>:root {{color-scheme:{theme}; --maximum-columns:{maximumColumns};}}");

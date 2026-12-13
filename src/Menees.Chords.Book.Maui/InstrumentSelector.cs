@@ -23,6 +23,8 @@ public sealed partial class InstrumentSelector : ContentView
 
 	public event EventHandler? Changed;
 
+	public event EventHandler? SettingsRequested;
+
 	public Guid? SelectedId { get; private set; }
 
 	public void Update(IReadOnlyList<InstrumentProfileInfo> instruments, InstrumentProfileInfo? current)
@@ -33,7 +35,8 @@ public sealed partial class InstrumentSelector : ContentView
 		this.button.Icon = current is null ? string.Empty : GetIcon(current);
 		this.button.Description = current is null ? "Instrument" : current.Name + " — next instrument";
 		this.button.MenuItems = (FluentMenuItem[])[.. instruments.Select(profile => new FluentMenuItem(
-			profile.Name, () => this.Select(profile.Id), Icon: GetIcon(profile)))];
+			profile.Name, () => this.Select(profile.Id), Icon: GetIcon(profile))),
+			new("Instrument Settings", () => this.SettingsRequested?.Invoke(this, EventArgs.Empty), Icon: "Settings")];
 	}
 
 	private static string GetIcon(InstrumentProfileInfo profile)

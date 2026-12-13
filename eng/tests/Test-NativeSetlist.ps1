@@ -1,5 +1,6 @@
 # Runs the native fixture or packages the browsing benchmark for another Windows PC.
 param(
+    [switch]$DisplaySettings,
     [switch]$BrowseBenchmark,
     [switch]$PackageBrowseBenchmark,
     [switch]$ProfileBrowseBenchmark,
@@ -10,6 +11,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($BrowseBenchmark -and $PackageBrowseBenchmark) { throw 'Choose whether to run or package the benchmark.' }
 if ($ProfileBrowseBenchmark -and !$BrowseBenchmark -and !$PackageBrowseBenchmark) { throw 'Choose whether to run or package the phase profile.' }
+if ($DisplaySettings -and ($BrowseBenchmark -or $PackageBrowseBenchmark)) { throw 'Choose display settings or the browsing benchmark.' }
 $profileBuild = @()
 $benchmarkArgs = @('--browse-benchmark')
 if ($ProfileBrowseBenchmark)
@@ -101,6 +103,10 @@ $startupFile = Join-Path $fixtureDirectory 'Startup Ω sheet.cho'
 if ($BrowseBenchmark)
 {
     dotnet run --configuration Release --project (Join-Path $fixtureDirectory 'Smoke.csproj') @profileBuild -- @benchmarkArgs
+}
+elseif ($DisplaySettings)
+{
+    dotnet run --project (Join-Path $fixtureDirectory 'Smoke.csproj') -- --display-settings
 }
 else
 {

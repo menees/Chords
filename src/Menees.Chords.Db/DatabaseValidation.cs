@@ -53,10 +53,7 @@ public static class DatabaseValidation
 			HashSet<Guid> songIds = [.. database.Songs.Select(item => item.Id)];
 			Dictionary<Guid, SongFile> filesById = database.SongFiles.DistinctBy(file => file.Id).ToDictionary(file => file.Id);
 			HashSet<Guid> profileIds = [.. database.InstrumentProfiles.Select(item => item.Id)];
-			if (database.BookSettings.DefaultInstrumentId is Guid defaultInstrument && !profileIds.Contains(defaultInstrument))
-			{
-				problems.Add(new("bookSettings.defaultInstrumentId", "The referenced instrument profile does not exist."));
-			}
+			ValidateInstrumentDefaults(database, profileIds, problems);
 
 			HashSet<string> paths = new(PortableManagedFileName.Comparer);
 			for (int index = 0; index < database.SongFiles.Count; index++)
@@ -146,6 +143,22 @@ public static class DatabaseValidation
 	#endregion
 
 	#region Private Methods
+
+	private static void ValidateInstrumentDefaults(ChordDatabase database, HashSet<Guid> profileIds, List<ValidationProblem> problems)
+	{
+		if (database.BookSettings.DefaultInstrumentId is Guid defaultInstrument && !profileIds.Contains(defaultInstrument))
+		{
+			problems.Add(new("bookSettings.defaultInstrumentId", "The referenced instrument profile does not exist."));
+		}
+
+		foreach (InstrumentProfile profile in database.InstrumentProfiles)
+		{
+			if (profile.DefaultCapoMode is InstrumentCapoMode mode && !Enum.IsDefined(mode))
+			{
+				problems.Add(new($"instrumentProfiles[{profile.Id}].defaultCapoMode", "Choose a supported instrument capo mode."));
+			}
+		}
+	}
 
 	private static bool IsCanonicalMetadataName(string name)
 		=> !string.IsNullOrWhiteSpace(name) && name.Equals(name.Trim().ToLowerInvariant(), StringComparison.Ordinal);

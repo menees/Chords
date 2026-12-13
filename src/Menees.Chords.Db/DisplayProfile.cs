@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Menees.Chords.Db;
 
 /// <summary>Represents a complete song-display profile.</summary>
@@ -5,6 +7,10 @@ public sealed class DisplayProfile
 {
 	/// <summary>Gets or sets the theme name.</summary>
 	public string Theme { get; set; } = "Default";
+
+	/// <summary>Gets or sets the text sheet font family.</summary>
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+	public DisplayFontFamily FontFamily { get; set; }
 
 	/// <summary>Gets or sets the font size.</summary>
 	public double FontSize { get; set; } = 18;

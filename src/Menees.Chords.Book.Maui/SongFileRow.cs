@@ -20,7 +20,7 @@ public sealed class SongFileRow
 	public bool CanEdit => !this.file.IsArchived && !this.file.IsRecoveryVersion
 		&& this.file.MediaKind == MediaKind.Text && this.file.SourceFormat != SourceFormat.OpenSongXml;
 
-	public string Name => this.file.Name.Replace($" [{this.file.Id:D}]", string.Empty, StringComparison.OrdinalIgnoreCase);
+	public string Name => PortableManagedFileName.GetDisplayName(this.file.Name, this.file.Id);
 
 	public string Details => string.Join(" · ", new[]
 	{
@@ -36,4 +36,6 @@ public sealed class SongFileRow
 		this.IsUserArchived ? "Archived" : string.Empty,
 		this.file.IsRecoveryVersion ? "Recovery version" : string.Empty,
 	}.Where(value => value.Length > 0));
+
+	internal string ManagedFileName => this.file.Name;
 }

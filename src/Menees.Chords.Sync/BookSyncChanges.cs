@@ -43,6 +43,9 @@ public sealed class BookSyncChanges
 		this.UploadedSetlists = document.Direction == SyncDirection.UpdateThisDevice ? []
 			: ChangedSetlists(target.Setlists, cloud?.Setlists ?? []);
 		this.DownloadedSetlists = ChangedSetlists(target.Setlists, local.Setlists);
+		this.UploadedInstruments = document.Direction == SyncDirection.UpdateThisDevice ? []
+			: ChangedInstruments(target, cloud, songs, this.UploadedSetlists);
+		this.DownloadedInstruments = ChangedInstruments(target, local, songs, this.DownloadedSetlists);
 		HashSet<Guid> retained = [.. target.Setlists.Select(list => list.Id)];
 		this.RemovedLocalSetlists = Array.AsReadOnly(local.Setlists.Where(list => !retained.Contains(list.Id))
 			.Select(list => new SyncSetlistDetail(list.Id, list.Name)).ToArray());
@@ -59,8 +62,10 @@ public sealed class BookSyncChanges
 		this.UploadedSetlists = [];
 		this.RemovedLocalSetlists = [];
 		this.RemovedCloudSetlists = [];
+		this.UploadedInstruments = [];
 		this.DownloadedSheets = Array.AsReadOnly(downloaded.SongFiles.Select(file => CreateSheetDetail(file, songs[file.SongId], artists)).ToArray());
 		this.DownloadedSetlists = Array.AsReadOnly(downloaded.Setlists.Select(list => new SyncSetlistDetail(list.Id, list.Name)).ToArray());
+		this.DownloadedInstruments = ChangedInstruments(downloaded, null, songs, this.DownloadedSetlists);
 	}
 
 	#endregion
@@ -78,6 +83,12 @@ public sealed class BookSyncChanges
 	public IReadOnlyList<SyncSetlistDetail> RemovedLocalSetlists { get; }
 
 	public IReadOnlyList<SyncSetlistDetail> RemovedCloudSetlists { get; }
+
+	/// <summary>Gets instrument catalog changes to apply to the cloud book.</summary>
+	public IReadOnlyList<SyncInstrumentDetail> UploadedInstruments { get; }
+
+	/// <summary>Gets instrument catalog changes to apply to the local book.</summary>
+	public IReadOnlyList<SyncInstrumentDetail> DownloadedInstruments { get; }
 
 	#endregion
 
@@ -122,6 +133,87 @@ public sealed class BookSyncChanges
 		Dictionary<Guid, Setlist> previous = baseline.ToDictionary(list => list.Id);
 		return Array.AsReadOnly(target.Where(list => !previous.TryGetValue(list.Id, out Setlist? old) || !SetlistContent.AreEqual(list, old))
 			.Select(list => new SyncSetlistDetail(list.Id, list.Name)).ToArray());
+	}
+
+	private static ReadOnlyCollection<SyncInstrumentDetail> ChangedInstruments(
+		ChordDatabase target, ChordDatabase? baseline, Dictionary<Guid, Song> songs, IReadOnlyList<SyncSetlistDetail> changedSetlists)
+	{
+		Dictionary<Guid, InstrumentProfile> profiles = target.InstrumentProfiles.ToDictionary(item => item.Id);
+		Dictionary<Guid, InstrumentProfile> previousProfiles = (baseline?.InstrumentProfiles ?? []).ToDictionary(item => item.Id);
+		Dictionary<(Guid, Guid), SongInstrumentSetting> previous = (baseline?.SongInstrumentSettings ?? [])
+			.ToDictionary(item => (item.SongId, item.InstrumentProfileId));
+		List<SyncInstrumentDetail> result = [];
+		foreach (InstrumentProfile profile in target.InstrumentProfiles)
+		{
+			if (!previousProfiles.TryGetValue(profile.Id, out InstrumentProfile? old)
+				|| old.Name != profile.Name || old.DefaultCapoMode != profile.DefaultCapoMode)
+			{
+				result.Add(new(profile.Name, null, false));
+			}
+		}
+
+		foreach (SongInstrumentSetting setting in target.SongInstrumentSettings)
+		{
+			if (!previous.Remove((setting.SongId, setting.InstrumentProfileId), out SongInstrumentSetting? old)
+				|| old.TransposeSemitones != setting.TransposeSemitones || old.CapoFret != setting.CapoFret
+				|| old.CapoBehavior != setting.CapoBehavior || old.ChordSpellingPreference != setting.ChordSpellingPreference
+				|| old.PreferredSongFileId != setting.PreferredSongFileId)
+			{
+				result.Add(new(profiles[setting.InstrumentProfileId].Name, songs[setting.SongId].Title, false));
+			}
+		}
+
+		if (baseline is not null)
+		{
+			if (previous.Count > 0)
+			{
+				Dictionary<Guid, Song> previousSongs = baseline.Songs.ToDictionary(item => item.Id);
+				foreach (SongInstrumentSetting removed in previous.Values)
+				{
+					result.Add(new(previousProfiles[removed.InstrumentProfileId].Name, previousSongs[removed.SongId].Title, true));
+				}
+			}
+
+			foreach (InstrumentProfile removed in baseline.InstrumentProfiles.Where(profile => !profiles.ContainsKey(profile.Id)))
+			{
+				result.Add(new(removed.Name, null, true));
+			}
+		}
+
+		if (changedSetlists.Count > 0)
+		{
+			AddEntryInstrumentChanges(target, baseline, songs, profiles, previousProfiles, changedSetlists, result);
+		}
+
+		return result.AsReadOnly();
+	}
+
+	private static void AddEntryInstrumentChanges(
+		ChordDatabase target,
+		ChordDatabase? baseline,
+		Dictionary<Guid, Song> songs,
+		Dictionary<Guid, InstrumentProfile> profiles,
+		Dictionary<Guid, InstrumentProfile> previousProfiles,
+		IReadOnlyList<SyncSetlistDetail> changedSetlists,
+		List<SyncInstrumentDetail> result)
+	{
+		HashSet<Guid> changed = [.. changedSetlists.Select(item => item.Id)];
+		Dictionary<Guid, Setlist> previous = (baseline?.Setlists ?? []).ToDictionary(list => list.Id);
+		foreach (Setlist list in target.Setlists.Where(item => changed.Contains(item.Id)))
+		{
+			Dictionary<Guid, Guid?> oldChoices = (previous.GetValueOrDefault(list.Id)?.Entries ?? [])
+				.ToDictionary(entry => entry.Id, entry => entry.InstrumentProfileId);
+			foreach (SetlistEntry entry in list.Entries)
+			{
+				Guid? old = oldChoices.GetValueOrDefault(entry.Id);
+				if (old != entry.InstrumentProfileId)
+				{
+					bool removed = !entry.InstrumentProfileId.HasValue;
+					InstrumentProfile profile = entry.InstrumentProfileId is Guid id ? profiles[id] : previousProfiles[old!.Value];
+					result.Add(new(profile.Name, songs[entry.SongId].Title, removed) { SetlistName = list.Name });
+				}
+			}
+		}
 	}
 
 	#endregion

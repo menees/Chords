@@ -11,4 +11,6 @@ public interface IWindowsPicker
 	Task<string?> SaveFileAsync(string suggestedName, string extension, string description, CancellationToken cancellationToken);
 
 	Task OpenFolderAsync(string path, CancellationToken cancellationToken);
+
+	Task ShowFileInExplorerAsync(string path, CancellationToken cancellationToken);
 }

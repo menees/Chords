@@ -83,6 +83,32 @@ public sealed class DisplaySettingsTests
 	}
 
 	[TestMethod]
+	public async Task ExplicitSongDefaultFontSurvivesRoundTripAndClearingRestoresInheritance()
+	{
+		var token = this.TestContext.CancellationToken;
+		Guid device = Guid.NewGuid();
+		InMemoryBookStore store = new();
+		BookLocation location = await store.CreateBookAsync("Fonts", device, token);
+		BookApplicationSession session = new();
+		await session.ActivateAsync(store, location, token);
+		Guid song = await session.CreateSongAsync("Song", [], [], "[C]Words", device, token);
+		DatabaseJson.Serialize(session.Database!).ShouldNotContain("fontFamily");
+		new SettingsTransferService(session).Export().ShouldNotContain("fontFamily");
+		await session.SaveDisplaySettingsAsync(null, new() { FontFamily = DisplayFontFamily.Serif }, device, token);
+		await session.SaveSongDisplayOverrideAsync(song, new() { FontFamily = DisplayFontFamily.Default }, device, token);
+		await session.ReloadAsync(token);
+
+		session.Database!.Songs.Single().DisplayOverride!.FontFamily.ShouldBe(DisplayFontFamily.Default);
+		session.GetDisplaySettings(song).FontFamily.ShouldBe(DisplayFontFamily.Default);
+		session.Search("display:true").Single().HasDisplayOverride.ShouldBeTrue();
+		string backup = new SettingsTransferService(session).Export();
+		SettingsTransferService.Read(backup).Display.FontFamily.ShouldBe(DisplayFontFamily.Serif);
+		await session.SaveSongDisplayOverrideAsync(song, new(), device, token);
+		session.GetDisplaySettings(song).FontFamily.ShouldBe(DisplayFontFamily.Serif);
+		session.Search("display:true").ShouldBeEmpty();
+	}
+
+	[TestMethod]
 	[DataRow("Nashville", ">1</span>")]
 	[DataRow("Roman", ">I</span>")]
 	public void NumberedNotationUsesSharedMusicalProjection(string notation, string expected)

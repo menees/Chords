@@ -124,7 +124,7 @@ internal static class NativeSongBrowserSmoke
 			string pdfPath = Path.Combine(AppContext.BaseDirectory, "PDF Back fixture.pdf");
 			await File.WriteAllBytesAsync(pdfPath, SyntheticPdf.Create(2));
 			await session.ImportAsync([pdfPath]);
-			Call(page, "RefreshCatalogAfterEdit", "Synthetic PDF imported");
+			Call(page, "RefreshCatalogAfterEdit", "Synthetic PDF imported", true);
 			var pdf = Rows(page).Single(song => song.Title == "PDF Back fixture");
 			await OpenAsync(page, page.FindByName<MauiCollection>("SongList"), pdf);
 			var browser = (Microsoft.UI.Xaml.Controls.WebView2)page.FindByName<Microsoft.Maui.Controls.WebView>("SongViewer").Handler!.PlatformView!;
@@ -236,7 +236,7 @@ internal static class NativeSongBrowserSmoke
 		}
 	}
 
-	private static async Task WaitForScriptAsync(Microsoft.UI.Xaml.Controls.WebView2 browser, string script, string expected)
+	internal static async Task WaitForScriptAsync(Microsoft.UI.Xaml.Controls.WebView2 browser, string script, string expected)
 	{
 		for (int attempt = 0; attempt < 300; attempt++)
 		{
@@ -466,7 +466,7 @@ internal static class NativeSongBrowserSmoke
 		Check(ColumnWidth(CatalogColumn.Artist).IsAbsolute && !Descendants(platform).OfType<TextBlock>()
 			.Any(cell => cell.Text.EndsWith("an off-screen group", StringComparison.Ordinal)),
 			"Autosizing realized an off-screen row or failed to fit the Artist column");
-		Check(!FindHeaderCell(CatalogColumn.Key).IsVisible && !FindHeaderCell(CatalogColumn.Tags).IsVisible,
+		Check(!header.Children.OfType<CatalogCell>().Any(cell => cell.IsVisible && CatalogGrid.GetField(cell) is CatalogColumn.Key or CatalogColumn.Tags),
 			"Columns without values in the filtered result are still visible");
 		Call(page, "ApplyFilter", "0000");
 		SongRow capoSong = Rows(page).Single();

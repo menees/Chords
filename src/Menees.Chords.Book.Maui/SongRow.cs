@@ -6,6 +6,7 @@ namespace Menees.Chords.Book.Maui;
 
 public sealed partial class SongRow : INotifyPropertyChanged
 {
+	private readonly SongCatalogItem song;
 	private bool isSelected;
 	private bool isSelectionMode;
 
@@ -14,18 +15,9 @@ public sealed partial class SongRow : INotifyPropertyChanged
 		this.Id = song.Id;
 		this.Title = song.Title;
 		this.IsArchived = song.IsArchived;
-		this.Artist = song.Artist;
-		this.Key = song.Key;
-		this.Tempo = song.Tempo;
-		this.Capo = song.Capo;
-		this.Tags = song.Tags;
+		this.song = song;
 		this.Indicators = song.Indicators;
-		this.Columns =
-			(this.Artist.Length > 0 ? CatalogColumn.Artist : CatalogColumn.None)
-			| (this.Key.Length > 0 ? CatalogColumn.Key : CatalogColumn.None)
-			| (this.Tempo.Length > 0 ? CatalogColumn.Tempo : CatalogColumn.None)
-			| (this.Capo.Length > 0 ? CatalogColumn.Capo : CatalogColumn.None)
-			| (this.Tags.Length > 0 ? CatalogColumn.Tags : CatalogColumn.None);
+		this.Columns = SongColumns.GetPopulatedFields(song);
 	}
 
 	public event PropertyChangedEventHandler? PropertyChanged;
@@ -34,15 +26,17 @@ public sealed partial class SongRow : INotifyPropertyChanged
 
 	public string Title { get; }
 
-	public string Artist { get; }
+	public string Artist => this.song.Artist;
 
-	public string Key { get; }
+	public string Key => this.song.Key;
 
-	public string Tempo { get; }
+	public string Tempo => this.song.Tempo;
 
-	public string Capo { get; }
+	public string Capo => this.song.Capo;
 
-	public string Tags { get; }
+	public string Tags => this.song.Tags;
+
+	public string Instruments => this.song.Instruments;
 
 	public string Indicators { get; }
 
@@ -63,6 +57,8 @@ public sealed partial class SongRow : INotifyPropertyChanged
 		get => this.isSelectionMode;
 		set => this.SetProperty(ref this.isSelectionMode, value);
 	}
+
+	internal string GetColumnText(SongColumn column) => column.GetText(this.song);
 
 	private void SetProperty(ref bool field, bool value, [CallerMemberName] string? propertyName = null)
 	{

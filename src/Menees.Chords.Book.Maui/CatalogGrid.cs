@@ -17,12 +17,23 @@ public sealed partial class CatalogGrid : Grid
 		typeof(CatalogColumnLayout),
 		typeof(CatalogGrid),
 		CatalogColumnLayout.Empty,
-		propertyChanged: (bindable, previous, _) => ((CatalogGrid)bindable).UpdateColumns(((CatalogColumnLayout)previous).Fields));
+		propertyChanged: (bindable, previous, _) => ((CatalogGrid)bindable).UpdateColumns((CatalogColumnLayout)previous));
+
+	public static readonly BindableProperty SongProperty = BindableProperty.Create(
+		nameof(Song),
+		typeof(SongRow),
+		typeof(CatalogGrid),
+		propertyChanged: (bindable, _, _) => ((CatalogGrid)bindable).UpdateSongText());
 
 	public static readonly BindableProperty FieldProperty = BindableProperty.CreateAttached(
 		"Field", typeof(CatalogColumn), typeof(CatalogGrid), CatalogColumn.None);
 
+	private static readonly CatalogColumn[] SetlistColumns = [CatalogColumn.Songs, CatalogColumn.Date, CatalogColumn.Duration];
+
+	private Dictionary<SongColumn, CatalogCell>? songCells;
+	private CatalogColumn[] requestedOrder = SetlistColumns;
 	private CatalogColumn requestedFields;
+	private CatalogColumn bylineCandidates;
 	private double[]? headerWidths;
 	private double[]? naturalWidths;
 	private double compactTitleWidth;
@@ -36,11 +47,7 @@ public sealed partial class CatalogGrid : Grid
 	{
 		const int CellInset = 4;
 		this.Padding = new(CellInset);
-		foreach (GridLength width in CatalogColumnLayout.Empty.Widths)
-		{
-			this.ColumnDefinitions.Add(new(width));
-		}
-
+		this.ColumnDefinitions.Add(new(new GridLength(0)));
 		this.RowDefinitions = [new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Auto)];
 	}
 
@@ -56,6 +63,14 @@ public sealed partial class CatalogGrid : Grid
 
 	public CatalogColumn Fields => this.ColumnLayout.Fields;
 
+	public SongRow? Song
+	{
+		get => (SongRow?)this.GetValue(SongProperty);
+		set => this.SetValue(SongProperty, value);
+	}
+
+	public bool IsSongGrid { get; set; }
+
 	public bool IsHeader { get; set; }
 
 	public bool CompactOnNarrow { get; set; }
@@ -68,13 +83,26 @@ public sealed partial class CatalogGrid : Grid
 
 	#region Sizing
 
-	internal void SizeToContent(CatalogColumn fields, IEnumerable<CatalogCellContent> content, WindowsCatalogTextMeasure measure)
+	internal void SizeToContent(
+		CatalogColumn fields,
+		IEnumerable<CatalogCellContent> content,
+		WindowsCatalogTextMeasure measure,
+		CatalogColumn always = CatalogColumn.None,
+		CatalogColumn[]? columnOrder = null)
 	{
 		this.measurement?.Cancel();
 		this.measurement?.Dispose();
 		this.measurement = new();
 		this.requestedFields = fields;
+		this.requestedOrder = columnOrder ?? SetlistColumns;
+		this.bylineCandidates = this.CompactOnNarrow ? fields & CatalogColumnLayout.BylineCandidates & ~always : CatalogColumn.None;
 		_ = this.MeasureContentAsync(content, measure, this.measurement.Token);
+	}
+
+	internal void ReorderColumns(CatalogColumn[] columnOrder)
+	{
+		this.requestedOrder = columnOrder;
+		this.UpdateHeaderLayout();
 	}
 
 	internal void UpdateHeaderLayout()
@@ -89,9 +117,10 @@ public sealed partial class CatalogGrid : Grid
 			}
 
 			double available = this.Width > 0 ? Math.Max(0, this.Width - this.Padding.HorizontalThickness) : double.PositiveInfinity;
+			CatalogColumn bylines = (fields & CatalogColumn.Compact) != 0 ? this.bylineCandidates : CatalogColumn.None;
 			CatalogColumnLayout layout = CatalogColumnLayout.Create(
-				fields, this.naturalWidths ?? this.headerWidths, this.headerWidths, this.compactTitleWidth, available);
-			if (this.Fields != fields || !this.ColumnLayout.Widths.AsSpan().SequenceEqual(layout.Widths))
+				fields, bylines, this.requestedOrder, this.naturalWidths ?? this.headerWidths, this.headerWidths, this.compactTitleWidth, available);
+			if (!this.ColumnLayout.HasSamePlacement(layout) || !this.ColumnLayout.Widths.AsSpan().SequenceEqual(layout.Widths))
 			{
 				this.ColumnLayout = layout;
 			}
@@ -117,11 +146,23 @@ public sealed partial class CatalogGrid : Grid
 		const int SliceMilliseconds = 6;
 		const int SliceCheckInterval = 32;
 		measure.BeginPass();
-		int columnCount = CatalogColumnLayout.ColumnOrder.Length;
+		int columnCount = CatalogColumnLayout.MeasurementCount;
 		this.headerWidths ??= new double[columnCount];
 		foreach (CatalogCell header in this.Children.OfType<CatalogCell>())
 		{
 			this.headerWidths[CatalogColumnLayout.IndexOf(GetField(header))] = measure.Measure(header.Text, header.FontSize, header.FontAttributes);
+		}
+
+		if (this.IsSongGrid)
+		{
+			foreach (SongColumn column in SongColumns.All)
+			{
+				if ((this.requestedFields & column.Field) != 0)
+				{
+					this.headerWidths[CatalogColumnLayout.IndexOf(column.Field)] =
+						measure.Measure(column.Heading, CatalogCell.DefaultFontSize, FontAttributes.Bold);
+				}
+			}
 		}
 
 		double[] widths = new double[columnCount];
@@ -137,7 +178,7 @@ public sealed partial class CatalogGrid : Grid
 				int fontSize = cell.Secondary ? CatalogCell.BylineFontSize : CatalogCell.DefaultFontSize;
 				FontAttributes font = cell.Archived ? FontAttributes.Italic : FontAttributes.None;
 				widths[index] = Math.Max(widths[index], measure.Measure(cell.Text, fontSize, font));
-				if (this.CompactOnNarrow && cell.Field is CatalogColumn.Artist or CatalogColumn.Tags)
+				if ((this.bylineCandidates & cell.Field) != 0)
 				{
 					bylineWidth = Math.Max(bylineWidth, measure.Measure(cell.Text, CatalogCell.BylineFontSize, FontAttributes.None));
 				}
@@ -166,18 +207,77 @@ public sealed partial class CatalogGrid : Grid
 		this.UpdateHeaderLayout();
 	}
 
-	private void UpdateColumns(CatalogColumn previousFields)
+	private void UpdateColumns(CatalogColumnLayout previous)
 	{
-		for (int index = 0; index < this.ColumnDefinitions.Count; index++)
+		GridLength[] widths = this.ColumnLayout.Widths;
+		for (int position = 0; position < widths.Length; position++)
 		{
-			this.ColumnDefinitions[index].Width = this.ColumnLayout.Widths[index];
+			if (position == this.ColumnDefinitions.Count)
+			{
+				this.ColumnDefinitions.Add(new(widths[position]));
+			}
+			else
+			{
+				this.ColumnDefinitions[position].Width = widths[position];
+			}
 		}
 
-		if (this.Fields != previousFields)
+		while (this.ColumnDefinitions.Count > widths.Length)
+		{
+			this.ColumnDefinitions.RemoveAt(this.ColumnDefinitions.Count - 1);
+		}
+
+		CatalogColumn changed = this.Fields ^ previous.Fields;
+		if (this.IsSongGrid && (changed & ~CatalogColumn.Compact) != 0)
+		{
+			this.UpdateSongCells(changed);
+		}
+
+		if (!this.ColumnLayout.HasSamePlacement(previous))
 		{
 			foreach (CatalogCell cell in this.Children.OfType<CatalogCell>())
 			{
 				this.PlaceCell(cell);
+			}
+		}
+	}
+
+	private void UpdateSongCells(CatalogColumn changed)
+	{
+		this.songCells ??= [];
+		foreach (SongColumn column in SongColumns.All)
+		{
+			if ((changed & column.Field) == 0)
+			{
+				continue;
+			}
+
+			if ((this.Fields & column.Field) != 0)
+			{
+				CatalogCell cell = new()
+				{
+					Text = this.IsHeader ? column.Heading : this.Song?.GetColumnText(column),
+					FontAttributes = this.IsHeader ? FontAttributes.Bold : FontAttributes.None,
+					HorizontalTextAlignment = column.AlignEnd ? TextAlignment.End : TextAlignment.Start,
+				};
+				SetField(cell, column.Field);
+				this.songCells.Add(column, cell);
+				this.Children.Add(cell);
+			}
+			else if (this.songCells.Remove(column, out CatalogCell? cell))
+			{
+				this.Children.Remove(cell);
+			}
+		}
+	}
+
+	private void UpdateSongText()
+	{
+		if (this.songCells is not null && !this.IsHeader)
+		{
+			foreach ((SongColumn column, CatalogCell cell) in this.songCells)
+			{
+				cell.Text = this.Song?.GetColumnText(column);
 			}
 		}
 	}
@@ -187,12 +287,18 @@ public sealed partial class CatalogGrid : Grid
 		CatalogColumn field = GetField(cell);
 		if (field != CatalogColumn.None)
 		{
-			bool byline = CatalogColumnLayout.IsByline(this.Fields, field);
-			int column = CatalogColumnLayout.IndexOf(field);
-			SetColumn((BindableObject)cell, byline ? 0 : column);
-			SetRow((BindableObject)cell, byline ? (field == CatalogColumn.Artist ? 1 : 2) : 0);
-			cell.IsByline = byline && !this.IsHeader;
-			cell.ShowColumn = (this.Fields & field) != 0 && !(this.IsHeader && byline);
+			int position = this.ColumnLayout.PositionOf(field);
+			bool byline = position < 0 && !this.IsHeader;
+			int row = byline ? -position : 0;
+			if (row == this.RowDefinitions.Count)
+			{
+				this.RowDefinitions.Add(new(GridLength.Auto));
+			}
+
+			SetColumn((BindableObject)cell, Math.Max(0, position));
+			SetRow((BindableObject)cell, row);
+			cell.IsByline = byline;
+			cell.ShowColumn = position > 0 || byline;
 		}
 	}
 

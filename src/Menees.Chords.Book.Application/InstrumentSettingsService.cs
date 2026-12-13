@@ -29,7 +29,7 @@ public sealed class InstrumentSettingsService
 	{
 		ChordDatabase database = this.GetDatabase();
 		return [.. database.InstrumentProfiles.OrderBy(profile => profile.Name, StringComparer.CurrentCultureIgnoreCase)
-			.Select(profile => new InstrumentProfileInfo(database.Id, profile.Id, profile.Name, profile.Revision.Revision))];
+			.Select(profile => Describe(database.Id, profile))];
 	}
 
 	/// <summary>Adds initial choices without recreating deliberately deleted profiles or touching sheet assets.</summary>
@@ -67,12 +67,13 @@ public sealed class InstrumentSettingsService
 		}
 	}
 
-	public IReadOnlyList<InstrumentProfileInfo> GetAssignedProfiles(Guid songId)
+	public IReadOnlyList<InstrumentProfileInfo> GetAssignedProfiles(Guid songId, Guid? entryInstrument = null)
 	{
 		ChordDatabase database = this.GetDatabase();
-		return [.. database.InstrumentProfiles.Where(profile => this.session.GetInstrumentSetting(songId, profile.Id) is not null)
+		return [.. database.InstrumentProfiles
+			.Where(profile => profile.Id == entryInstrument || this.session.GetInstrumentSetting(songId, profile.Id) is not null)
 			.OrderBy(profile => profile.Name, StringComparer.CurrentCultureIgnoreCase)
-			.Select(profile => new InstrumentProfileInfo(database.Id, profile.Id, profile.Name, profile.Revision.Revision))];
+			.Select(profile => Describe(database.Id, profile))];
 	}
 
 	/// <summary>Uses a selected assigned instrument, the assigned book default, or the first assigned instrument.</summary>
@@ -100,17 +101,41 @@ public sealed class InstrumentSettingsService
 	}
 
 	public Task SaveDefaultAsync(Guid bookId, long revision, Guid instrumentId, Guid deviceId, CancellationToken cancellationToken = default)
+		=> this.SaveDefaultsAsync(bookId, revision, instrumentId, [], deviceId, cancellationToken);
+
+	public Task SaveDefaultsAsync(
+		Guid bookId,
+		long revision,
+		Guid? instrumentId,
+		IReadOnlyList<(InstrumentProfileInfo Original, InstrumentCapoMode Mode)> capoModes,
+		Guid deviceId,
+		CancellationToken cancellationToken = default)
 		=> this.session.MutateMetadataAsync(
 			(database, now) =>
 			{
-				if (database.Id != bookId || database.BookSettings.Revision.Revision != revision)
+				if (database.Id != bookId || (instrumentId.HasValue && database.BookSettings.Revision.Revision != revision))
 				{
 					throw new InvalidOperationException("Book settings changed. Reopen them before saving.");
 				}
 
-				InstrumentProfile profile = database.InstrumentProfiles.Single(item => item.Id == instrumentId);
-				database.BookSettings.DefaultInstrumentId = instrumentId;
-				database.BookSettings.Revision = BookApplicationSession.NextRevision(database.BookSettings.Revision, deviceId, now);
+				foreach (var (original, mode) in capoModes)
+				{
+					InstrumentProfile profile = database.InstrumentProfiles.Single(item => item.Id == original.Id);
+					if (original.BookId != bookId || profile.Revision.Revision != original.Revision || !Enum.IsDefined(mode))
+					{
+						throw new InvalidOperationException("The instrument changed. Reopen it before saving.");
+					}
+
+					profile.DefaultCapoMode = mode;
+					profile.Revision = BookApplicationSession.NextRevision(profile.Revision, deviceId, now);
+				}
+
+				if (instrumentId is Guid selected)
+				{
+					_ = database.InstrumentProfiles.Single(item => item.Id == selected);
+					database.BookSettings.DefaultInstrumentId = selected;
+					database.BookSettings.Revision = BookApplicationSession.NextRevision(database.BookSettings.Revision, deviceId, now);
+				}
 			},
 			deviceId,
 			cancellationToken);
@@ -120,6 +145,7 @@ public sealed class InstrumentSettingsService
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(name);
 		Guid id = original?.Id ?? Guid.CreateVersion7();
+		bool renamed = false;
 		await this.session.MutateMetadataAsync(
 			(database, now) =>
 			{
@@ -143,11 +169,20 @@ public sealed class InstrumentSettingsService
 					}
 				}
 
-				profile.Name = name.Trim();
+				string trimmed = name.Trim();
+				renamed = original is not null && !string.Equals(profile.Name, trimmed, StringComparison.Ordinal);
+				profile.Name = trimmed;
 				profile.Revision = BookApplicationSession.NextRevision(profile.Revision, deviceId, now);
 			},
 			deviceId,
-			cancellationToken).ConfigureAwait(false);
+			cancellationToken,
+			refreshAfterCommit: () =>
+			{
+				if (renamed)
+				{
+					this.session.RefreshRenamedInstrument(id);
+				}
+			}).ConfigureAwait(false);
 		return id;
 	}
 
@@ -190,7 +225,7 @@ public sealed class InstrumentSettingsService
 		return new(database.Id, songId, instrumentId, setting?.Id, setting?.Revision.Revision ?? 0, options);
 	}
 
-	/// <summary>Seeds a new assignment from song capo metadata; Piano matches the capoed reference instrument's sounding pitch.</summary>
+	/// <summary>Seeds a new assignment from the instrument's capo default and the song's capo metadata.</summary>
 	public SongInstrumentOptions GetNewAssignmentOptions(
 		Guid songId, Guid instrumentId, SongInstrumentOptions? reference = null)
 	{
@@ -218,6 +253,43 @@ public sealed class InstrumentSettingsService
 		Guid? clearEntryInstrumentId = null,
 		CancellationToken cancellationToken = default)
 	{
+		SetlistEntrySettings? entry = clearEntryInstrumentId.HasValue && updates.Any(item => item.Original.InstrumentId == clearEntryInstrumentId)
+			? clearEntryTranspose : null;
+		if (entry is not null && !updates.Any(item => item.Original.InstrumentId == clearEntryInstrumentId && item.Original.SongId == entry.SongId))
+		{
+			throw new InvalidOperationException("The setlist entry belongs to a different song.");
+		}
+
+		return this.SaveSongAndEntrySettingsAsync(updates, deviceId, entry, entry?.InstrumentProfileId, clearEntryInstrumentId, cancellationToken);
+	}
+
+	/// <summary>Commits the book assignments and a setlist entry's instrument selection together.</summary>
+	public Task SaveSongAndEntrySettingsAsync(
+		IReadOnlyList<(SongInstrumentSnapshot Original, SongInstrumentOptions? Options)> updates,
+		Guid deviceId,
+		SetlistEntrySettings? entrySettings,
+		Guid? entryInstrumentId,
+		Guid? clearEntryTransposeFor = null,
+		CancellationToken cancellationToken = default)
+	{
+		if (entrySettings is not null && clearEntryTransposeFor.HasValue && entryInstrumentId.HasValue && entryInstrumentId != clearEntryTransposeFor)
+		{
+			throw new InvalidOperationException("The setlist entry changed. Reopen its settings before saving.");
+		}
+
+		return this.SaveSongAndEntrySettingsAsync(
+			updates, deviceId, entrySettings, entryInstrumentId, clearEntryTransposeFor.HasValue, cancellationToken);
+	}
+
+	/// <summary>Commits the book assignments and explicit changes for the current setlist entry.</summary>
+	public Task SaveSongAndEntrySettingsAsync(
+		IReadOnlyList<(SongInstrumentSnapshot Original, SongInstrumentOptions? Options)> updates,
+		Guid deviceId,
+		SetlistEntrySettings? entrySettings,
+		Guid? entryInstrumentId,
+		bool clearEntryTranspose,
+		CancellationToken cancellationToken = default)
+	{
 		var snapshot = updates.ToArray();
 		if (snapshot.Select(item => (item.Original.SongId, item.Original.InstrumentId)).Distinct().Count() != snapshot.Length)
 		{
@@ -237,17 +309,32 @@ public sealed class InstrumentSettingsService
 			}
 		}
 
+		HashSet<Guid> changedAssignments = [];
 		return this.session.MutateMetadataAsync(
 			(database, now) =>
 			{
 				foreach (var (original, options) in snapshot)
 				{
-					SetlistEntrySettings? clear = clearEntryInstrumentId == original.InstrumentId ? clearEntryTranspose : null;
-					this.UpdateSongSettings(database, now, original, options, deviceId, clear);
+					if (this.UpdateSongSettings(database, now, original, options, deviceId))
+					{
+						changedAssignments.Add(original.SongId);
+					}
+				}
+
+				if (entrySettings is not null)
+				{
+					UpdateEntryInstrument(database, now, entrySettings, entryInstrumentId, clearEntryTranspose, deviceId);
 				}
 			},
 			deviceId,
-			cancellationToken);
+			cancellationToken,
+			refreshAfterCommit: () =>
+			{
+				foreach (Guid songId in changedAssignments)
+				{
+					this.session.RefreshSongInstruments(songId);
+				}
+			});
 	}
 
 	#endregion
@@ -260,23 +347,22 @@ public sealed class InstrumentSettingsService
 		return values.Count > 0 && SongMetadata.TryParseCapo(values[0], out int capo) ? capo : null;
 	}
 
-	internal static bool IsPiano(InstrumentProfile profile) => profile.Id == StandardInstruments.All[5].Id
-		|| profile.Name.Equals("Piano", StringComparison.OrdinalIgnoreCase);
+	// The former Bass Guitar and Piano defaults stored an explicit zero fret with Keep.
+	internal static bool UsesConcertPitch(InstrumentProfile profile, SongInstrumentOptions options)
+		=> GetCapoMode(profile) == InstrumentCapoMode.ConcertPitch
+			|| (profile.DefaultCapoMode is null && options is { CapoFret: 0, CapoBehavior: CapoBehavior.DisplayOnly }
+				&& HasBuiltInRaiseDefault(profile));
 
 	internal static AccidentalPreference ParseSpelling(string? value)
 		=> value is null ? AccidentalPreference.Default : Enum.TryParse(value, out AccidentalPreference result) && Enum.IsDefined(result)
 			? result : throw new InvalidOperationException("This song uses an unsupported chord-spelling preference.");
-
-	internal int GetKeyTranspose(Song song, InstrumentProfile? profile, int transpose)
-		=> transpose - (profile is not null && IsPiano(profile) ? this.GetSourceSoundingOffset(song) : 0);
 
 	// The reference capo mode describes whether authored chords are already shapes (None),
 	// concert chords (Down), or chords to raise again (Up). Key metadata remains sounding pitch.
 	internal int GetSourceSoundingOffset(Song song)
 	{
 		int capo = GetCatalogCapo(song) ?? 0;
-		Guid? referenceId = this.ResolveInstrument(song.Id);
-		SongInstrumentSetting? reference = referenceId is Guid id ? this.session.GetInstrumentSetting(song.Id, id) : null;
+		SongInstrumentSetting? reference = capo == 0 ? null : this.GetReferenceSetting(song.Id);
 		return PerformanceTranspose.GetShownSemitones(0, capo, reference?.CapoBehavior ?? CapoBehavior.DisplayOnly) + capo;
 	}
 
@@ -287,15 +373,95 @@ public sealed class InstrumentSettingsService
 
 	#region Private Methods
 
+	private static InstrumentProfileInfo Describe(Guid bookId, InstrumentProfile profile)
+		=> new(bookId, profile.Id, profile.Name, profile.Revision.Revision)
+		{
+			CapoMode = GetCapoMode(profile),
+			CanReferenceCapo = CanReferenceCapo(profile),
+		};
+
+	private static InstrumentCapoMode GetCapoMode(InstrumentProfile profile)
+		=> profile.DefaultCapoMode ?? (HasBuiltInRaiseDefault(profile) ? InstrumentCapoMode.Up : InstrumentCapoMode.None);
+
+	private static bool CanReferenceCapo(InstrumentProfile profile)
+		=> GetCapoMode(profile) switch
+		{
+			InstrumentCapoMode.ConcertPitch => false,
+			InstrumentCapoMode.Up => !HasBuiltInRaiseDefault(profile),
+			_ => true,
+		};
+
+	private static bool HasBuiltInRaiseDefault(InstrumentProfile profile)
+		=> IsInstrument(profile, "Bass Guitar") || IsInstrument(profile, "Piano");
+
+	private static bool IsInstrument(InstrumentProfile profile, string name)
+		=> profile.Name.Equals(name, StringComparison.OrdinalIgnoreCase)
+			|| StandardInstruments.All.Any(item => item.Id == profile.Id && item.Name == name);
+
+	private static void UpdateEntryInstrument(
+		ChordDatabase database,
+		DateTimeOffset now,
+		SetlistEntrySettings original,
+		Guid? instrumentId,
+		bool clearTranspose,
+		Guid deviceId)
+	{
+		Setlist list = database.Setlists.Single(item => item.Id == original.SetlistId);
+		SetlistEntry entry = list.Entries.Single(item => item.Id == original.EntryId);
+		if (list.Revision.Revision != original.SetlistRevision || entry.SongId != original.SongId)
+		{
+			throw new InvalidOperationException("The setlist entry changed. Reopen its settings before saving.");
+		}
+
+		SetlistEntrySettings.Validate(database, entry.SongId, null, null, instrumentId);
+		entry.InstrumentProfileId = instrumentId;
+		if (clearTranspose)
+		{
+			entry.TransposeSemitones = null;
+		}
+
+		list.Revision = BookApplicationSession.NextRevision(list.Revision, deviceId, now);
+	}
+
+	private SongInstrumentSetting? GetReferenceSetting(Guid songId, Guid? excluded = null)
+	{
+		ChordDatabase database = this.GetDatabase();
+		SongInstrumentSetting? reference = null;
+		foreach (InstrumentProfile profile in database.InstrumentProfiles)
+		{
+			if (profile.Id != excluded && CanReferenceCapo(profile)
+				&& this.session.GetInstrumentSetting(songId, profile.Id) is SongInstrumentSetting assigned)
+			{
+				if (IsInstrument(profile, "Acoustic Guitar"))
+				{
+					reference = assigned;
+					break;
+				}
+
+				if (reference is null || profile.Id == database.BookSettings.DefaultInstrumentId)
+				{
+					reference = assigned;
+				}
+			}
+		}
+
+		return reference;
+	}
+
 	private SongInstrumentOptions CreateNewAssignmentOptions(Song song, InstrumentProfile profile, SongInstrumentOptions? reference)
 	{
-		int? capo = GetCatalogCapo(song);
-		SongInstrumentOptions result = new(CapoFret: capo);
-		if (IsPiano(profile))
+		InstrumentCapoMode mode = GetCapoMode(profile);
+		CapoBehavior behavior = mode switch
 		{
-			Guid? defaultId = this.ResolveInstrument(song.Id);
-			SongInstrumentSetting? setting = defaultId is Guid id && id != profile.Id
-				? this.session.GetInstrumentSetting(song.Id, id) : null;
+			InstrumentCapoMode.Down => CapoBehavior.AffectsShownChords,
+			InstrumentCapoMode.Up => CapoBehavior.RaiseShownChords,
+			_ => CapoBehavior.DisplayOnly,
+		};
+		SongInstrumentOptions result = new(CapoBehavior: behavior);
+		if (mode == InstrumentCapoMode.ConcertPitch)
+		{
+			int? capo = GetCatalogCapo(song);
+			SongInstrumentSetting? setting = this.GetReferenceSetting(song.Id, profile.Id);
 			reference ??= setting is null ? new(CapoFret: capo)
 				: new(
 					setting.TransposeSemitones,
@@ -327,13 +493,12 @@ public sealed class InstrumentSettingsService
 				ParseSpelling(setting.ChordSpellingPreference),
 				setting.PreferredSongFileId);
 
-	private void UpdateSongSettings(
+	private bool UpdateSongSettings(
 		ChordDatabase database,
 		DateTimeOffset now,
 		SongInstrumentSnapshot original,
 		SongInstrumentOptions? options,
-		Guid deviceId,
-		SetlistEntrySettings? clearEntryTranspose)
+		Guid deviceId)
 	{
 		SongInstrumentSetting? setting = this.session.GetInstrumentSetting(original.SongId, original.InstrumentId);
 		if (database.Id != original.BookId || setting?.Id != original.SettingId || (setting?.Revision.Revision ?? 0) != original.Revision)
@@ -349,25 +514,13 @@ public sealed class InstrumentSettingsService
 			throw new ArgumentException("Choose an active sheet belonging to this song.", nameof(options));
 		}
 
-		if (clearEntryTranspose is not null)
-		{
-			Setlist list = database.Setlists.Single(item => item.Id == clearEntryTranspose.SetlistId);
-			SetlistEntry entry = list.Entries.Single(item => item.Id == clearEntryTranspose.EntryId);
-			if (list.Revision.Revision != clearEntryTranspose.SetlistRevision || entry.SongId != original.SongId
-				|| (entry.InstrumentProfileId is Guid profileId && profileId != original.InstrumentId))
-			{
-				throw new InvalidOperationException("The setlist entry changed. Reopen its settings before saving.");
-			}
-
-			entry.TransposeSemitones = null;
-			list.Revision = BookApplicationSession.NextRevision(list.Revision, deviceId, now);
-		}
-
+		bool changedAssignment = (options is null) != (setting is null);
 		if (options is null)
 		{
 			if (setting is not null)
 			{
 				database.SongInstrumentSettings.Remove(setting);
+				this.session.RemoveInstrumentSetting(setting);
 				database.Tombstones.Add(new()
 				{
 					EntityId = setting.Id,
@@ -375,8 +528,6 @@ public sealed class InstrumentSettingsService
 					Revision = BookApplicationSession.NextRevision(setting.Revision, deviceId, now),
 				});
 			}
-
-			this.session.SetInstrumentSetting(original.SongId, original.InstrumentId, null);
 		}
 		else
 		{
@@ -384,6 +535,7 @@ public sealed class InstrumentSettingsService
 			{
 				setting = new() { Id = Guid.CreateVersion7(), SongId = original.SongId, InstrumentProfileId = original.InstrumentId };
 				database.SongInstrumentSettings.Add(setting);
+				this.session.AddInstrumentSetting(setting);
 			}
 
 			setting.TransposeSemitones = options.TransposeSemitones;
@@ -392,8 +544,9 @@ public sealed class InstrumentSettingsService
 			setting.ChordSpellingPreference = options.Spelling.ToString();
 			setting.PreferredSongFileId = options.PreferredSongFileId;
 			setting.Revision = BookApplicationSession.NextRevision(setting.Revision, deviceId, now);
-			this.session.SetInstrumentSetting(original.SongId, original.InstrumentId, setting);
 		}
+
+		return changedAssignment;
 	}
 
 	private ChordDatabase GetDatabase() => this.session.Database ?? throw new InvalidOperationException("No book is open.");

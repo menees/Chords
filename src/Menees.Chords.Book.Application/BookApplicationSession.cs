@@ -1,5 +1,6 @@
 #region Using Directives
 
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
 using System.Threading;
@@ -25,9 +26,14 @@ public sealed partial class BookApplicationSession
 
 	#region Private Data
 
+	private static readonly HashSet<string> AdditionalCatalogFields = new(StringComparer.OrdinalIgnoreCase)
+	{
+		"subtitle", "st", "album", "time", "year", "duration", "composer", "lyricist", "copyright", "genre", "sorttitle", "sortartist",
+	};
+
 	private readonly SemaphoreSlim mutationLock = new(1, 1);
 	private readonly RenderedSongCache renderedSongs = new();
-	private Dictionary<(Guid Song, Guid Instrument), SongInstrumentSetting> instrumentSettings = [];
+	private Dictionary<Guid, Dictionary<Guid, SongInstrumentSetting>> instrumentSettings = [];
 	private string? committedJson;
 	private IBookStore? store;
 	private BookLocation? location;
@@ -415,11 +421,14 @@ public sealed partial class BookApplicationSession
 	}
 
 	/// <summary>Resolves song overrides over book display defaults.</summary>
-	public DisplayProfile GetDisplaySettings(Guid? songId = null)
+	public DisplayProfile GetDisplaySettings(Guid? songId = null) => this.GetDisplaySettings(songId, null);
+
+	/// <summary>Resolves book, song, and app-local device display settings.</summary>
+	public DisplayProfile GetDisplaySettings(Guid? songId, DeviceSettingsOverride? deviceOverride, DisplayOverride? songDeviceOverride = null)
 	{
 		ChordDatabase database = this.Database ?? throw new InvalidOperationException("No book is open.");
 		DisplayOverride? patch = songId is Guid id ? database.Songs.Single(song => song.Id == id).DisplayOverride : null;
-		return SongDisplaySettings.Resolve(database.BookSettings.DefaultDisplayProfile, patch);
+		return DisplaySettingsResolver.Resolve(database.BookSettings.DefaultDisplayProfile, deviceOverride?.Display, patch, songDeviceOverride);
 	}
 
 	public Task SaveDisplaySettingsAsync(Guid? songId, DisplayProfile? profile, Guid deviceId, CancellationToken cancellationToken = default)
@@ -439,10 +448,8 @@ public sealed partial class BookApplicationSession
 			{
 				if (songId is Guid id)
 				{
-					Song song = database.Songs.Single(item => item.Id == id);
 					DisplayOverride? patch = profile is null ? null : SongDisplaySettings.CreatePatch(profile, database.BookSettings.DefaultDisplayProfile);
-					song.DisplayOverride = patch?.HasValues == true ? patch : null;
-					song.Revision = NextRevision(song.Revision, deviceId, now);
+					SetSongDisplayOverride(database, id, patch, deviceId, now);
 				}
 				else
 				{
@@ -454,6 +461,33 @@ public sealed partial class BookApplicationSession
 			cancellationToken,
 			refreshPredicatesFor: songId);
 	}
+
+	public Task SaveSongDisplayOverrideAsync(Guid songId, DisplayOverride? patch, Guid deviceId, CancellationToken cancellationToken = default)
+	{
+		SongDisplaySettings.ValidateOverride(patch);
+		return this.MutateMetadataAsync(
+			(database, now) => SetSongDisplayOverride(database, songId, patch, deviceId, now),
+			deviceId,
+			cancellationToken,
+			refreshPredicatesFor: songId);
+	}
+
+	/// <summary>Saves the book editor's directive name preference alongside the current display and performance defaults.</summary>
+	public Task SaveEditorDirectiveNamesAsync(
+		Guid bookId, bool previous, bool useLongNames, Guid deviceId, CancellationToken cancellationToken = default)
+		=> this.MutateMetadataAsync(
+			(database, now) =>
+			{
+				if (database.Id != bookId || database.BookSettings.UseLongChordProDirectiveNames != previous)
+				{
+					throw new InvalidOperationException("The editor default changed. Reopen App and Editor before saving.");
+				}
+
+				database.BookSettings.UseLongChordProDirectiveNames = useLongNames;
+				database.BookSettings.Revision = NextRevision(database.BookSettings.Revision, deviceId, now);
+			},
+			deviceId,
+			cancellationToken);
 
 	public Task<BookSongPresentation> GetPresentationAsync(
 		Guid songId, Guid? setlistId, Guid? entryId, Guid? activeInstrumentId, CancellationToken cancellationToken)
@@ -472,7 +506,7 @@ public sealed partial class BookApplicationSession
 			songId, setlistId, entryId, activeInstrumentId, notationOverride, transposeOffset, instrumentOverride, null, cancellationToken);
 
 	/// <summary>Resolves and renders the preferred active file for a song.</summary>
-	public async Task<BookSongPresentation> GetPresentationAsync(
+	public Task<BookSongPresentation> GetPresentationAsync(
 		Guid songId,
 		Guid? setlistId = null,
 		Guid? entryId = null,
@@ -482,6 +516,32 @@ public sealed partial class BookApplicationSession
 		Guid? instrumentOverride = null,
 		Guid? sheetOverride = null,
 		CancellationToken cancellationToken = default)
+		=> this.GetPresentationAsync(
+			songId,
+			setlistId,
+			entryId,
+			activeInstrumentId,
+			notationOverride,
+			transposeOffset,
+			instrumentOverride,
+			sheetOverride,
+			null,
+			null,
+			cancellationToken);
+
+	/// <summary>Resolves and renders the preferred active file using app-local display overrides.</summary>
+	public async Task<BookSongPresentation> GetPresentationAsync(
+		Guid songId,
+		Guid? setlistId,
+		Guid? entryId,
+		Guid? activeInstrumentId,
+		string? notationOverride,
+		int transposeOffset,
+		Guid? instrumentOverride,
+		Guid? sheetOverride,
+		DeviceSettingsOverride? deviceOverride,
+		DisplayOverride? songDeviceOverride,
+		CancellationToken cancellationToken)
 	{
 		const int MaximumQuickTranspose = 11;
 		ArgumentOutOfRangeException.ThrowIfLessThan(transposeOffset, -MaximumQuickTranspose);
@@ -492,11 +552,11 @@ public sealed partial class BookApplicationSession
 		Song song = database.Songs.Single(item => item.Id == songId);
 		SetlistEntry? entry = setlistId is Guid listId && entryId is Guid itemId
 			? database.Setlists.Single(list => list.Id == listId).Entries.Single(item => item.Id == itemId && item.SongId == songId) : null;
-		Guid? instrumentId = instrumentOverride ?? entry?.InstrumentProfileId
-			?? new InstrumentSettingsService(this).ResolveInstrument(songId, activeInstrumentId);
+		InstrumentSettingsService instruments = new(this);
+		Guid? instrumentId = instrumentOverride ?? entry?.InstrumentProfileId ?? instruments.ResolveInstrument(songId, activeInstrumentId);
 		InstrumentProfile? instrument = instrumentId is Guid profileId ? database.InstrumentProfiles.Single(item => item.Id == profileId) : null;
 		SongInstrumentOptions setting = instrument is not null
-			? new InstrumentSettingsService(this).GetEffectiveOptions(song, instrument) : new();
+			? instruments.GetEffectiveOptions(song, instrument) : new();
 		int? capoFret = setting.CapoFret ?? InstrumentSettingsService.GetCatalogCapo(song);
 		SongFile? file = this.SelectPresentationFile(songId, setting.PreferredSongFileId, entry?.PreferredSongFileId, sheetOverride);
 
@@ -511,25 +571,26 @@ public sealed partial class BookApplicationSession
 		}
 		else
 		{
-			DisplayProfile profile = SongDisplaySettings.Resolve(database.BookSettings.DefaultDisplayProfile, song.DisplayOverride);
+			DisplayProfile profile = DisplaySettingsResolver.Resolve(
+				database.BookSettings.DefaultDisplayProfile, deviceOverride?.Display, song.DisplayOverride, songDeviceOverride);
 			if (notationOverride is not null)
 			{
 				profile.NotationSystem = notationOverride;
 			}
 
 			SongDisplaySettings.Validate(profile);
-			int transpose = transposeOffset + PerformanceTranspose.GetShownSemitones(
-				entry?.TransposeSemitones ?? setting.TransposeSemitones,
-				capoFret,
-				setting.CapoBehavior);
-			int keyTranspose = new InstrumentSettingsService(this).GetKeyTranspose(
-				song, instrument, transposeOffset + (entry?.TransposeSemitones ?? setting.TransposeSemitones));
+			int baseTranspose = entry?.TransposeSemitones ?? setting.TransposeSemitones;
+			int transpose = transposeOffset + PerformanceTranspose.GetShownSemitones(baseTranspose, capoFret, setting.CapoBehavior);
+			bool useShapeKey = profile.NotationSystem != "Letter";
+			bool concertPitch = instrument is not null && InstrumentSettingsService.UsesConcertPitch(instrument, setting);
+			int chartKeyTranspose = useShapeKey || concertPitch ? transpose - instruments.GetSourceSoundingOffset(song) : baseTranspose + transposeOffset;
+			int soundingKeyTranspose = concertPitch ? chartKeyTranspose : baseTranspose + transposeOffset;
 			AccidentalPreference quickSpelling = TransposeChoice.GetSpelling(transposeOffset);
 			string cacheKey = System.Text.Json.JsonSerializer.Serialize(new
 			{
 				Book = database.Id, File = file.Id, file.ContentHash, file.ContentRevision, Profile = profile, Transpose = transpose,
 				setting.Spelling, quickSpelling,
-				BaseTranspose = transpose - transposeOffset, KeyTranspose = keyTranspose,
+				BaseTranspose = transpose - transposeOffset, ChartKeyTranspose = chartKeyTranspose, SoundingKeyTranspose = soundingKeyTranspose,
 			});
 			RenderedSong? rendered = this.renderedSongs.Get(cacheKey);
 			if (rendered is null)
@@ -538,14 +599,15 @@ public sealed partial class BookApplicationSession
 				Document document = Document.Load(stream);
 				Key? declaredKey = Key.Find(document, DetectKey.MetadataOnly);
 				Key? key = declaredKey ?? Key.Find(document, DetectKey.FirstChord);
-				int effectiveKeyTranspose = declaredKey is null ? transpose : keyTranspose;
+				int effectiveKeyTranspose = declaredKey is null ? transpose : chartKeyTranspose;
+				int labelKeyTranspose = declaredKey is null ? transpose : soundingKeyTranspose;
 				string? baseKey = null;
 				if (key is not null)
 				{
 					AccidentalPreference baseSpelling = PerformanceTranspose.ResolveSpelling(key, setting.Spelling);
 					AccidentalPreference chartSpelling = quickSpelling == AccidentalPreference.Default ? baseSpelling : quickSpelling;
 					document = PerformanceTranspose.Transform(document, key, transpose, effectiveKeyTranspose, chartSpelling);
-					baseKey = Chord.Parse(key.Name).Transpose(checked((sbyte)(effectiveKeyTranspose - transposeOffset)), baseSpelling).Name;
+					baseKey = Chord.Parse(key.Name).Transpose(checked((sbyte)(labelKeyTranspose - transposeOffset)), baseSpelling).Name;
 				}
 
 				cancellationToken.ThrowIfCancellationRequested();
@@ -594,7 +656,8 @@ public sealed partial class BookApplicationSession
 		Guid deviceId,
 		CancellationToken cancellationToken,
 		bool refreshSongs = false,
-		Guid? refreshPredicatesFor = null)
+		Guid? refreshPredicatesFor = null,
+		Action? refreshAfterCommit = null)
 	{
 		await this.mutationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
 		try
@@ -618,14 +681,16 @@ public sealed partial class BookApplicationSession
 					Song song = database.Songs.Single(item => item.Id == songId);
 					this.searchIndex!.RefreshSongPredicates(song);
 					SongCatalogItem previous = this.catalogItems![songId];
-					this.catalogItems[songId] = CreateCatalogItem(
+					this.catalogItems[songId] = this.CreateCatalogItem(
 						song, previous.ActiveFileCount, previous.ArchivedFileCount, previous.RecoveryFileCount);
 				}
+
+				refreshAfterCommit?.Invoke();
 			}
 			catch
 			{
-				// Reconstruct only on failure; normal edits mutate the active objects without cloning.
-				this.SetDatabase(DatabaseJson.Deserialize(expectedJson));
+				// Recover the last confirmed commit, including a save that succeeded before a projection refresh failed.
+				this.SetDatabase(DatabaseJson.Deserialize(this.committedJson!));
 				throw;
 			}
 		}
@@ -636,17 +701,47 @@ public sealed partial class BookApplicationSession
 	}
 
 	internal SongInstrumentSetting? GetInstrumentSetting(Guid songId, Guid instrumentId)
-		=> this.instrumentSettings.GetValueOrDefault((songId, instrumentId));
+		=> this.instrumentSettings.GetValueOrDefault(songId)?.GetValueOrDefault(instrumentId);
 
-	internal void SetInstrumentSetting(Guid songId, Guid instrumentId, SongInstrumentSetting? setting)
+	internal void AddInstrumentSetting(SongInstrumentSetting setting)
 	{
-		if (setting is null)
+		if (!this.instrumentSettings.TryGetValue(setting.SongId, out var assignments))
 		{
-			this.instrumentSettings.Remove((songId, instrumentId));
+			assignments = [];
+			this.instrumentSettings.Add(setting.SongId, assignments);
 		}
-		else
+
+		assignments.Add(setting.InstrumentProfileId, setting);
+	}
+
+	internal void RemoveInstrumentSetting(SongInstrumentSetting setting)
+	{
+		Dictionary<Guid, SongInstrumentSetting> assignments = this.instrumentSettings[setting.SongId];
+		assignments.Remove(setting.InstrumentProfileId);
+		if (assignments.Count == 0)
 		{
-			this.instrumentSettings[(songId, instrumentId)] = setting;
+			this.instrumentSettings.Remove(setting.SongId);
+		}
+	}
+
+	internal void RefreshSongInstruments(Guid songId)
+	{
+		SongCatalogItem previous = this.catalogItems![songId];
+		string instruments = this.GetInstrumentColumnText(songId);
+		if (!string.Equals(previous.Instruments, instruments, StringComparison.Ordinal))
+		{
+			this.catalogItems[songId] = previous with { Instruments = instruments };
+		}
+	}
+
+	internal void RefreshRenamedInstrument(Guid instrumentId)
+	{
+		foreach ((Guid songId, Dictionary<Guid, SongInstrumentSetting> assignments) in this.instrumentSettings)
+		{
+			if (assignments.ContainsKey(instrumentId))
+			{
+				this.RefreshSongInstruments(songId);
+			}
 		}
 	}
 
@@ -654,77 +749,26 @@ public sealed partial class BookApplicationSession
 
 	#region Private Methods
 
+	private static void SetSongDisplayOverride(ChordDatabase database, Guid songId, DisplayOverride? patch, Guid deviceId, DateTimeOffset now)
+	{
+		Song song = database.Songs.Single(item => item.Id == songId);
+		song.DisplayOverride = patch?.HasValues == true ? patch : null;
+		song.Revision = NextRevision(song.Revision, deviceId, now);
+	}
+
 	private static BookSearchQuery.Expression? ParseSearch(string? query, bool useLegacySyntax)
 	{
 		query ??= string.Empty;
 		return !useLegacySyntax && BookSearchQuery.UsesBooleanSyntax(query) ? BookBooleanSearch.Parse(query) : BookSearchQuery.Parse(query);
 	}
 
-	private static SongCatalogItem CreateCatalogItem(Song song, int active, int archived, int recovery)
-	{
-		List<string> parts = [];
-		if (active > 1)
-		{
-			parts.Add($"{active} sheets");
-		}
-
-		if (archived > 0)
-		{
-			parts.Add($"{archived} archived {(archived == 1 ? "sheet" : "sheets")}");
-		}
-
-		if (recovery > 0)
-		{
-			parts.Add($"{recovery} recovery {(recovery == 1 ? "sheet" : "sheets")}");
-		}
-
-		bool display = song.DisplayOverride?.HasValues == true;
-		bool metronome = song.MetronomeOverride is not null;
-		if (display)
-		{
-			parts.Add("Display override");
-		}
-
-		if (metronome)
-		{
-			parts.Add("Metronome override");
-		}
-
-		string displayText = CreateDisplayText(song);
-		string sheetIndicators = string.Join(" · ", parts);
-		if (song.IsArchived)
-		{
-			parts.Insert(0, "Archived");
-		}
-
-		return new(
-			song.Id,
-			song.Title,
-			[.. song.Artists],
-			sheetIndicators.Length == 0 ? displayText : $"{displayText} · {sheetIndicators}",
-			song.IsArchived,
-			active,
-			song.LastAccessedUtc,
-			archived,
-			recovery,
-			display,
-			metronome)
-		{
-			Artist = string.Join(", ", song.Artists.Where(artist => !string.IsNullOrWhiteSpace(artist))),
-			Key = string.Join(", ", GetCatalogColumnValues(song, "key", "keys").Select(KeyDisplay.Format)),
-			Tempo = string.Join(", ", GetCatalogColumnValues(song, "tempo", "tempos", "bpm")),
-			Capo = string.Join(", ", GetCatalogColumnValues(song, "capo")),
-			Tags = string.Join(", ", song.Tags.Where(tag => !string.IsNullOrWhiteSpace(tag))),
-			Indicators = song.IsArchived ? string.Join(" · ", parts) : sheetIndicators,
-		};
-	}
-
 	private static IEnumerable<string> GetCatalogColumnValues(Song song, params string[] names)
 		=> names.SelectMany(name => SongMetadata.GetValues(song, name))
 			.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value.Trim()).Distinct(StringComparer.OrdinalIgnoreCase);
 
-	private static string CreateDisplayText(Song song)
+	private static string CreateDisplayText(Song song, out IReadOnlyDictionary<string, string>? additionalMetadata)
 	{
+		Dictionary<string, string>? columns = null;
 		List<string> segments = [song.Title];
 		if (song.Artists.Count > 0)
 		{
@@ -742,7 +786,18 @@ public sealed partial class BookApplicationSession
 				string[] values = [.. metadata.Where(value => !string.IsNullOrWhiteSpace(value))];
 				if (values.Length > 0)
 				{
-					displayMetadata.Add((name, string.Join(", ", values)));
+					string text = string.Join(", ", values);
+					displayMetadata.Add((name, text));
+					if (AdditionalCatalogFields.Contains(name))
+					{
+						if (name.Equals("duration", StringComparison.OrdinalIgnoreCase)
+							&& values.Length == 1 && SongMetadata.TryParseDuration(values[0], out int seconds))
+						{
+							text = FormatCatalogDuration(seconds);
+						}
+
+						(columns ??= new(StringComparer.OrdinalIgnoreCase))[name] = text;
+					}
 				}
 			}
 		}
@@ -757,6 +812,7 @@ public sealed partial class BookApplicationSession
 			displayMetadata.Add((
 				"duration",
 				TimeSpan.FromSeconds(durationSeconds).ToString(@"m\:ss", CultureInfo.InvariantCulture)));
+			(columns ??= new(StringComparer.OrdinalIgnoreCase)).Add("duration", FormatCatalogDuration(durationSeconds));
 		}
 
 		string[] displayNames = [.. displayMetadata.Select(metadata => metadata.Name)];
@@ -772,7 +828,14 @@ public sealed partial class BookApplicationSession
 			segments.Add("Archived");
 		}
 
+		additionalMetadata = columns is null ? null : new ReadOnlyDictionary<string, string>(columns);
 		return string.Join(" · ", segments);
+	}
+
+	private static string FormatCatalogDuration(int seconds)
+	{
+		const int SecondsPerMinute = 60;
+		return string.Create(CultureInfo.InvariantCulture, $"{seconds / SecondsPerMinute}:{seconds % SecondsPerMinute:00}");
 	}
 
 	private static string GetCompactMetadataLabel(string name, IReadOnlyCollection<string> displayedNames)
@@ -877,6 +940,73 @@ public sealed partial class BookApplicationSession
 		return result;
 	}
 
+	private string GetInstrumentColumnText(Guid songId)
+		=> this.instrumentSettings.TryGetValue(songId, out var assignments)
+			? string.Join(", ", this.Database!.InstrumentProfiles.Where(profile => assignments.ContainsKey(profile.Id))
+				.Select(profile => profile.Name).Order(StringComparer.CurrentCultureIgnoreCase))
+			: string.Empty;
+
+	private SongCatalogItem CreateCatalogItem(Song song, int active, int archived, int recovery)
+	{
+		List<string> parts = [];
+		if (active > 1)
+		{
+			parts.Add($"{active} sheets");
+		}
+
+		if (archived > 0)
+		{
+			parts.Add($"{archived} archived {(archived == 1 ? "sheet" : "sheets")}");
+		}
+
+		if (recovery > 0)
+		{
+			parts.Add($"{recovery} recovery {(recovery == 1 ? "sheet" : "sheets")}");
+		}
+
+		bool display = song.DisplayOverride?.HasValues == true;
+		bool metronome = song.MetronomeOverride is not null;
+		if (display)
+		{
+			parts.Add("Display override");
+		}
+
+		if (metronome)
+		{
+			parts.Add("Metronome override");
+		}
+
+		string displayText = CreateDisplayText(song, out var additionalMetadata);
+		string sheetIndicators = string.Join(" · ", parts);
+		if (song.IsArchived)
+		{
+			parts.Insert(0, "Archived");
+		}
+
+		return new(
+			song.Id,
+			song.Title,
+			[.. song.Artists],
+			sheetIndicators.Length == 0 ? displayText : $"{displayText} · {sheetIndicators}",
+			song.IsArchived,
+			active,
+			song.LastAccessedUtc,
+			archived,
+			recovery,
+			display,
+			metronome)
+		{
+			Artist = string.Join(", ", song.Artists.Where(artist => !string.IsNullOrWhiteSpace(artist))),
+			Key = string.Join(", ", GetCatalogColumnValues(song, "key", "keys").Select(KeyDisplay.Format)),
+			Tempo = string.Join(", ", GetCatalogColumnValues(song, "tempo", "tempos", "bpm")),
+			Capo = string.Join(", ", GetCatalogColumnValues(song, "capo")),
+			Tags = string.Join(", ", song.Tags.Where(tag => !string.IsNullOrWhiteSpace(tag))),
+			Instruments = this.GetInstrumentColumnText(song.Id),
+			AdditionalMetadata = additionalMetadata,
+			Indicators = song.IsArchived ? string.Join(" · ", parts) : sheetIndicators,
+		};
+	}
+
 	private (IBookStore Store, BookLocation Location) GetActiveBook()
 		=> (this.store ?? throw new InvalidOperationException("No book is open."),
 			this.location ?? throw new InvalidOperationException("No book is open."));
@@ -890,7 +1020,7 @@ public sealed partial class BookApplicationSession
 		this.searchIndex!.RefreshSong(song, files);
 		this.groupingIndex?.RefreshSong(song);
 		var (active, archived, recovery) = CountSongFiles(files);
-		this.catalogItems![song.Id] = CreateCatalogItem(song, active, archived, recovery);
+		this.catalogItems![song.Id] = this.CreateCatalogItem(song, active, archived, recovery);
 		this.metadataValueIndex = null;
 	}
 
@@ -901,14 +1031,19 @@ public sealed partial class BookApplicationSession
 		this.groupingIndex = null;
 		this.metadataValueIndex = null;
 		this.parsedSavedSearch = null;
-		this.instrumentSettings = database.SongInstrumentSettings.ToDictionary(item => (item.SongId, item.InstrumentProfileId));
+		this.instrumentSettings = [];
+		foreach (SongInstrumentSetting setting in database.SongInstrumentSettings)
+		{
+			this.AddInstrumentSetting(setting);
+		}
+
 		this.searchIndex = new(database);
 		this.catalogItems = database.Songs.ToDictionary(
 			song => song.Id,
 			song =>
 			{
 				var (active, archived, recovery) = CountSongFiles(files[song.Id]);
-				return CreateCatalogItem(song, active, archived, recovery);
+				return this.CreateCatalogItem(song, active, archived, recovery);
 			});
 	}
 

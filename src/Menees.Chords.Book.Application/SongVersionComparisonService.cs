@@ -231,20 +231,18 @@ public static class SongVersionComparisonService
 	private static string GetRetainedPath(
 		SongFile file, RecoveryVersionProvenance recovery, List<SongFile> sheets, SongFile? deleted)
 	{
-		string name = GetDisplayName(file.RelativePath[RecoveryVersionProvenance.FileNamePrefix.Length..], file.Id)
+		string name = PortableManagedFileName.GetDisplayName(file.RelativePath[RecoveryVersionProvenance.FileNamePrefix.Length..], file.Id)
 			.Replace($" [{recovery.OriginalConflictingFileId:D}]", string.Empty, StringComparison.OrdinalIgnoreCase);
 		string stem = deleted?.Id == recovery.OriginalConflictingFileId
-			? Path.GetFileNameWithoutExtension(GetDisplayName(deleted.RelativePath, deleted.Id))
+			? Path.GetFileNameWithoutExtension(PortableManagedFileName.GetDisplayName(deleted.RelativePath, deleted.Id))
 			: Path.GetFileNameWithoutExtension(name);
 		HashSet<string> occupied = new(
-			sheets.Where(other => other != file && other != deleted).Select(other => GetDisplayName(other.RelativePath, other.Id)),
+			sheets.Where(other => other != file && other != deleted).Select(other => PortableManagedFileName.GetDisplayName(other.RelativePath, other.Id)),
 			PortableManagedFileName.Comparer);
 		string path = PortableManagedFileName.Create(stem, file.Id, Path.GetExtension(name));
-		return PortableManagedFileName.ChooseAvailable(path, file.Id, candidate => occupied.Contains(GetDisplayName(candidate, file.Id)));
+		return PortableManagedFileName.ChooseAvailable(
+			path, file.Id, candidate => occupied.Contains(PortableManagedFileName.GetDisplayName(candidate, file.Id)));
 	}
-
-	private static string GetDisplayName(string path, Guid id)
-		=> PortableManagedFileName.WithoutLegacySyncToken(path, id).Replace($" [{id:D}]", string.Empty, StringComparison.OrdinalIgnoreCase);
 
 	private static RevisionStamp Next(RevisionStamp prior, Guid deviceId, DateTimeOffset now)
 		=> new() { Revision = checked(prior.Revision + 1), DeviceId = deviceId, ModifiedUtc = now };

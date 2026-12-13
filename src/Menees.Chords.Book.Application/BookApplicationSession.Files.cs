@@ -74,49 +74,20 @@ public sealed partial class BookApplicationSession
 	}
 
 	/// <summary>Creates an independent active sheet from the selected sheet's exact bytes.</summary>
-	public async Task<Guid> DuplicateSongFileAsync(
+	public Task<Guid> DuplicateSongFileAsync(
 		Guid songId, Guid fileId, Guid deviceId, CancellationToken cancellationToken = default)
-	{
-		Guid id = Guid.NewGuid();
-		await this.MutateAssetsAsync(
-			async (database, write, now) =>
-			{
-				SongFile source = database.SongFiles.Single(file => file.SongId == songId && file.Id == fileId);
-				SongFile? currentDefault = this.GetOrderedSongFiles(songId).FirstOrDefault(file => !file.IsArchived && file.RecoveryVersion is null);
-				if (currentDefault?.DisplayPriority == int.MinValue)
-				{
-					currentDefault.DisplayPriority++;
-					currentDefault.Revision = NextRevision(currentDefault.Revision, deviceId, now);
-				}
+		=> this.CopySongFileAsync(songId, fileId, songId, deviceId, cancellationToken);
 
-				string name = Path.GetFileNameWithoutExtension(source.RelativePath)
-					.Replace($" [{source.Id:D}]", string.Empty, StringComparison.OrdinalIgnoreCase);
-				SongFile copy = new()
-				{
-					Id = id,
-					SongId = songId,
-					RelativePath = PortableManagedFileName.Create("Copy of " + name, id, Path.GetExtension(source.RelativePath)),
-					MediaKind = source.MediaKind,
-					SourceFormat = source.SourceFormat,
-					TextEncoding = source.TextEncoding,
-					ByteOrderMark = source.ByteOrderMark,
-					DisplayPriority = int.MinValue,
-					ContentHash = source.ContentHash,
-					ObservedLength = source.ObservedLength,
-					ObservedWriteUtc = now,
-					ContentRevision = 1,
-					AnalysisVersion = source.AnalysisVersion,
-					AnalysisFailure = source.AnalysisFailure,
-					Revision = RevisionStamp.Initial(deviceId, now),
-				};
-				(IBookStore activeStore, BookLocation activeLocation) = this.GetActiveBook();
-				using Stream content = await activeStore.OpenManagedAssetAsync(activeLocation, fileId, cancellationToken).ConfigureAwait(false);
-				await write.WriteManagedAssetAsync(id, copy.RelativePath, content, cancellationToken).ConfigureAwait(false);
-				database.SongFiles.Add(copy);
-			},
-			deviceId,
-			cancellationToken).ConfigureAwait(false);
-		return id;
+	/// <summary>Copies a sheet into another active song in the same book, retaining both songs and their current sheet preferences.</summary>
+	public Task<Guid> CopySongFileToSongAsync(
+		Guid songId, Guid fileId, Guid destinationId, Guid deviceId, CancellationToken cancellationToken = default)
+	{
+		if (songId == destinationId)
+		{
+			throw new ArgumentException("Choose another song for the copy.", nameof(destinationId));
+		}
+
+		return this.CopySongFileAsync(songId, fileId, destinationId, deviceId, cancellationToken);
 	}
 
 	/// <summary>Moves a sheet to a one-based display position using only a metadata commit.</summary>
@@ -221,6 +192,70 @@ public sealed partial class BookApplicationSession
 
 	#region Private Methods
 
+	private async Task<Guid> CopySongFileAsync(
+		Guid songId, Guid fileId, Guid destinationId, Guid deviceId, CancellationToken cancellationToken)
+	{
+		bool duplicate = songId == destinationId;
+		Guid id = Guid.NewGuid();
+		await this.MutateAssetsAsync(
+			async (database, write, now) =>
+			{
+				SongFile source = database.SongFiles.Single(file => file.SongId == songId && file.Id == fileId);
+				Song? destination = database.Songs.SingleOrDefault(song => song.Id == destinationId);
+				if (!duplicate && destination is not { IsArchived: false })
+				{
+					throw new InvalidOperationException("Choose an active song in this book for the copy.");
+				}
+
+				SongFile[] destinationFiles = [.. this.GetOrderedSongFiles(destinationId)];
+				SongFile? currentDefault = destinationFiles.FirstOrDefault(file => !file.IsArchived && file.RecoveryVersion is null);
+				if (currentDefault?.DisplayPriority == int.MinValue)
+				{
+					currentDefault.DisplayPriority++;
+					currentDefault.Revision = NextRevision(currentDefault.Revision, deviceId, now);
+				}
+
+				string name = Path.GetFileNameWithoutExtension(PortableManagedFileName.GetDisplayName(source.RelativePath, source.Id));
+				string extension = Path.GetExtension(source.RelativePath);
+				string path = PortableManagedFileName.Create(duplicate ? "Copy of " + name : name, id, extension);
+				if (!duplicate)
+				{
+					HashSet<string> occupied = new(
+						destinationFiles.Select(file => PortableManagedFileName.GetDisplayName(file.RelativePath, file.Id)),
+						PortableManagedFileName.Comparer);
+					path = PortableManagedFileName.ChooseAvailable(
+						path, id, candidate => occupied.Contains(PortableManagedFileName.GetDisplayName(candidate, id)));
+				}
+
+				SongFile copy = new()
+				{
+					Id = id,
+					SongId = destinationId,
+					RelativePath = path,
+					MediaKind = source.MediaKind,
+					SourceFormat = source.SourceFormat,
+					TextEncoding = source.TextEncoding,
+					ByteOrderMark = source.ByteOrderMark,
+					DisplayPriority = int.MinValue,
+					ContentHash = source.ContentHash,
+					ObservedLength = source.ObservedLength,
+					ObservedWriteUtc = now,
+					ContentRevision = 1,
+					AnalysisVersion = source.AnalysisVersion,
+					AnalysisFailure = source.AnalysisFailure,
+					Revision = RevisionStamp.Initial(deviceId, now),
+				};
+				(IBookStore activeStore, BookLocation activeLocation) = this.GetActiveBook();
+				using Stream content = await activeStore.OpenManagedAssetAsync(activeLocation, fileId, cancellationToken).ConfigureAwait(false);
+				await write.WriteManagedAssetAsync(id, copy.RelativePath, content, cancellationToken).ConfigureAwait(false);
+				database.SongFiles.Add(copy);
+			},
+			deviceId,
+			cancellationToken,
+			refreshSongId: destinationId).ConfigureAwait(false);
+		return id;
+	}
+
 	private IOrderedEnumerable<SongFile> GetOrderedSongFiles(Guid songId)
 		=> (this.Database ?? throw new InvalidOperationException("No book is open.")).SongFiles
 			.Where(file => file.SongId == songId)
@@ -229,7 +264,8 @@ public sealed partial class BookApplicationSession
 	private async Task MutateAssetsAsync(
 		Func<ChordDatabase, IStagedBookWrite, DateTimeOffset, Task> mutation,
 		Guid deviceId,
-		CancellationToken cancellationToken)
+		CancellationToken cancellationToken,
+		Guid? refreshSongId = null)
 	{
 		await this.mutationLock.WaitAsync(cancellationToken).ConfigureAwait(false);
 		string? expectedJson = this.committedJson;
@@ -244,14 +280,21 @@ public sealed partial class BookApplicationSession
 			string updatedJson = DatabaseJson.Serialize(database);
 			await write.WriteDatabaseJsonAsync(updatedJson, cancellationToken).ConfigureAwait(false);
 			await write.CommitAsync(cancellationToken).ConfigureAwait(false);
-			this.SetDatabase(database);
 			this.committedJson = updatedJson;
+			if (refreshSongId is Guid songId)
+			{
+				this.RefreshSongCatalog(database.Songs.Single(song => song.Id == songId));
+			}
+			else
+			{
+				this.SetDatabase(database);
+			}
 		}
 		catch
 		{
-			if (expectedJson is not null)
+			if (this.committedJson is string committed)
 			{
-				this.SetDatabase(DatabaseJson.Deserialize(expectedJson));
+				this.SetDatabase(DatabaseJson.Deserialize(committed));
 			}
 
 			throw;

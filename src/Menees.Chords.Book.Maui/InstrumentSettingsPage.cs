@@ -1,9 +1,7 @@
 #region Using Directives
 
-using System.Globalization;
 using Menees.Chords.Book.Application;
 using Menees.Chords.Db;
-using Microsoft.Maui.Layouts;
 
 #endregion
 
@@ -13,37 +11,33 @@ public sealed partial class InstrumentSettingsPage : ContentPage
 {
 	#region Private Data
 
-	private const int InstrumentChoiceWidth = 190;
-	private const int MaximumSemitones = 24;
 	private const int PagePadding = 16;
 	private const int ControlSpacing = 8;
 	private readonly BookSession session;
-	private readonly Guid? songId;
-	private readonly SetlistEntrySettings? entry;
-	private readonly Dictionary<Guid, CheckBox> assignments = [];
-	private readonly HashSet<Guid> assignmentDefaultsApplied = [];
-	private readonly Dictionary<Guid, SongInstrumentSnapshot> snapshots = [];
-	private readonly Dictionary<Guid, SongInstrumentOptions> pendingOptions = [];
-	private readonly VerticalStackLayout songOptions;
-	private readonly FlexLayout assignmentRows = new() { Direction = FlexDirection.Row, Wrap = FlexWrap.Wrap };
 	private readonly Guid bookId;
 	private readonly long settingsRevision;
-	private readonly Picker profiles = new() { Title = "Instrument" };
-	private readonly Picker files = new() { Title = "Preferred sheet" };
-	private readonly Picker spelling = new() { Title = "Chord spelling", ItemsSource = Enum.GetNames<AccidentalPreference>() };
-	private readonly Picker behavior = new()
+	private readonly Guid? initialInstrument;
+	private readonly Dictionary<Guid, InstrumentCapoMode> pendingCapoModes = [];
+	private readonly Picker profiles = new() { Title = "Instrument to configure" };
+	private readonly Picker bookDefault = new() { Title = "Book default instrument" };
+	private readonly Picker defaultCapo = new()
 	{
-		Title = "Capo behavior", ItemsSource = new[] { "None — record capo only", "Down — lower chords by capo", "Up — raise chords by capo" },
+		Title = "Default capo for new song assignments",
+		ItemsSource = (string[])[
+			"Use song capo, keep written chords",
+			"Use song capo, lower chords",
+			"Use song capo, raise chords",
+			"Capo-free, match sounding pitch",
+		],
 	};
 
-	private readonly Microsoft.Maui.Controls.Entry transpose = new() { Keyboard = Keyboard.Default, Placeholder = "Transpose (-24 to +24)" };
-	private readonly Microsoft.Maui.Controls.Entry capo = new() { Keyboard = Keyboard.Numeric, Placeholder = "Capo (blank or 0–24)" };
+	private readonly Label profileHeading = new() { FontAttributes = FontAttributes.Bold };
+	private readonly Label capoHelp = new();
+	private readonly VerticalStackLayout profileDefaults;
 	private readonly Label status = new();
-	private readonly TaskCompletionSource<bool> completion = new();
-	private readonly Guid? initialInstrument;
+	private readonly TaskCompletionSource<bool> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
 	private InstrumentProfileInfo[] instruments = [];
-	private SongFileCatalogItem[] sheets = [];
-	private SongInstrumentSnapshot? original;
+	private Guid? configurationId;
 	private bool loadingProfiles;
 	private bool busy;
 	private bool changed;
@@ -53,43 +47,47 @@ public sealed partial class InstrumentSettingsPage : ContentPage
 
 	#region Constructors
 
-	public InstrumentSettingsPage(BookSession session, Guid? songId = null, SetlistEntrySettings? entry = null)
+	public InstrumentSettingsPage(BookSession session)
 	{
 		this.session = session;
-		this.songId = songId;
-		this.entry = entry;
 		this.bookId = session.Database!.Id;
 		this.settingsRevision = session.Database.BookSettings.Revision.Revision;
-		this.Title = songId.HasValue ? "Song Instruments" : "Instruments";
-		this.profiles.SelectedIndexChanged += (_, _) => this.LoadSongOptions();
-		FluentIconButton create = new() { Icon = "Add", Description = "New Instrument…" };
+		this.initialInstrument = session.Database.BookSettings.DefaultInstrumentId;
+		this.Title = "Book Instruments";
+		this.profiles.SelectedIndexChanged += (_, _) =>
+		{
+			if (!this.loadingProfiles)
+			{
+				this.CaptureCapoMode();
+				this.LoadCapoMode();
+			}
+		};
+		this.defaultCapo.SelectedIndexChanged += (_, _) => this.UpdateCapoHelp();
+
+		FluentIconButton create = new() { Icon = "Add", Description = "New Book Instrument…" };
 		create.Clicked += async (_, _) => await this.EditProfileAsync(true).ConfigureAwait(true);
-		FluentIconButton rename = new() { Icon = "Rename", Description = "Rename…" };
+		FluentIconButton rename = new() { Icon = "Rename", Description = "Rename Book Instrument…" };
 		rename.Clicked += async (_, _) => await this.EditProfileAsync(false).ConfigureAwait(true);
-		FluentIconButton delete = new() { Icon = "Delete", Description = "Delete…" };
+		FluentIconButton delete = new() { Icon = "Delete", Description = "Delete Book Instrument…" };
 		delete.Clicked += async (_, _) => await this.DeleteProfileAsync().ConfigureAwait(true);
 		FluentIconButton save = new() { Icon = "Save", Description = "Save" };
-		save.Clicked += async (_, _) => await this.SaveAsync(false).ConfigureAwait(true);
-		FluentIconButton reset = new() { Icon = "ArrowReset", Description = "Reset Song Settings", IsVisible = songId.HasValue };
-		reset.Clicked += async (_, _) => await this.SaveAsync(true).ConfigureAwait(true);
-		FluentIconButton close = new() { Icon = "ArrowLeft", Description = "Back" };
-		close.Clicked += async (_, _) => await this.CloseAsync().ConfigureAwait(true);
-		this.songOptions = new()
+		save.Clicked += async (_, _) => await this.SaveAsync().ConfigureAwait(true);
+		FluentIconButton back = new() { Icon = "ArrowLeft", Description = "Back" };
+		back.Clicked += async (_, _) => await this.CloseAsync().ConfigureAwait(true);
+		SemanticProperties.SetHeadingLevel(this.profileHeading, SemanticHeadingLevel.Level3);
+		this.profileDefaults = new()
 		{
-			IsVisible = songId.HasValue,
+			Margin = new Thickness(PagePadding, ControlSpacing, 0, 0),
 			Spacing = ControlSpacing,
-			Children =
-			{
-				new Label
-				{
-					Text = "Transpose applies first. Capo None keeps those chords unchanged; Down lowers them by the capo fret; "
-						+ "Up raises them by the capo fret. Use None when the source already shows capo-relative shapes. "
-						+ "Blank capo inherits the song's capo; 0 means no capo. New Piano assignments match the capoed guitar's pitch.",
-				},
-				new Label { Text = "Transpose semitones (-24 to +24)" }, this.transpose,
-				new Label { Text = "Capo fret (blank or 0–24)" }, this.capo, this.behavior, this.spelling, this.files,
-			},
+			Children = { this.profileHeading, this.defaultCapo, this.capoHelp },
 		};
+		Label instrumentHeading = new()
+		{
+			Text = "Instrument defaults",
+			FontAttributes = FontAttributes.Bold,
+			Margin = new Thickness(0, PagePadding, 0, 0),
+		};
+		SemanticProperties.SetHeadingLevel(instrumentHeading, SemanticHeadingLevel.Level2);
 		ScrollView body = new()
 		{
 			Content = new VerticalStackLayout
@@ -98,20 +96,14 @@ public sealed partial class InstrumentSettingsPage : ContentPage
 				Spacing = ControlSpacing,
 				Children =
 				{
-					new Label
-					{
-						Text = songId.HasValue ? "Assign the instruments used by this song. Choose an instrument below to edit its settings."
-						: "Choose the default instrument for this book.",
-					},
-					new Label { Text = "Instrument names and deletions are saved immediately. Use Save for assignments and settings." },
-					this.assignmentRows, this.profiles,
-					this.songOptions, this.status,
+					this.bookDefault, instrumentHeading, this.profiles, this.profileDefaults,
+					new Label { Text = "Creating, renaming, or deleting a book instrument takes effect immediately." },
+					this.status,
 				},
 			},
 		};
-		this.Content = ScreenLayout.Create(this.Title, body, close, save, reset, create, rename, delete);
-		this.RefreshProfiles(entry?.InstrumentProfileId ?? session.Database.BookSettings.DefaultInstrumentId);
-		this.initialInstrument = this.GetSelected()?.Id;
+		this.Content = ScreenLayout.Create(this.Title, body, back, save, create, rename, delete);
+		this.RefreshProfiles(this.initialInstrument);
 	}
 
 	#endregion
@@ -119,6 +111,8 @@ public sealed partial class InstrumentSettingsPage : ContentPage
 	#region Public Properties
 
 	public Task<bool> Completion => this.completion.Task;
+
+	internal bool RenamedInstrument { get; private set; }
 
 	#endregion
 
@@ -134,158 +128,75 @@ public sealed partial class InstrumentSettingsPage : ContentPage
 
 	#region Private Methods
 
+	private InstrumentProfileInfo? GetProfile(int index)
+		=> index >= 0 && index < this.instruments.Length ? this.instruments[index] : null;
+
 	private void RefreshProfiles(Guid? selected)
 	{
 		this.loadingProfiles = true;
-		this.original = null;
-		Dictionary<Guid, bool> assignedStates = this.assignments.ToDictionary(pair => pair.Key, pair => pair.Value.IsChecked);
+		Guid? selectedDefault = this.GetProfile(this.bookDefault.SelectedIndex)?.Id ?? this.initialInstrument;
 		this.instruments = [.. this.session.Instruments.GetProfiles()];
-		this.assignmentRows.Children.Clear();
-		this.assignments.Clear();
-		foreach (Guid deleted in this.snapshots.Keys.Except(this.instruments.Select(item => item.Id)).ToArray())
+		foreach (Guid deleted in this.pendingCapoModes.Keys.Except(this.instruments.Select(item => item.Id)).ToArray())
 		{
-			this.assignmentDefaultsApplied.Remove(deleted);
-			this.snapshots.Remove(deleted);
-			this.pendingOptions.Remove(deleted);
+			this.pendingCapoModes.Remove(deleted);
 		}
 
-		if (this.songId is Guid song)
-		{
-			foreach (InstrumentProfileInfo instrument in this.instruments)
-			{
-				SongInstrumentSnapshot snapshot = this.snapshots.TryGetValue(instrument.Id, out var previous)
-					? previous : this.session.Instruments.GetSongSettings(song, instrument.Id);
-				CheckBox assigned = new() { IsChecked = assignedStates.GetValueOrDefault(instrument.Id, snapshot.SettingId.HasValue) };
-				assigned.CheckedChanged += (_, _) => this.HandleAssignmentChanged(instrument.Id);
-				SemanticProperties.SetDescription(assigned, "Assign " + instrument.Name);
-				this.assignments.Add(instrument.Id, assigned);
-				this.snapshots[instrument.Id] = snapshot;
-				this.pendingOptions.TryAdd(instrument.Id, snapshot.Options);
-				this.assignmentRows.Children.Add(new HorizontalStackLayout
-				{
-					Spacing = 0,
-					WidthRequest = InstrumentChoiceWidth,
-					Children = { assigned, new Label { Text = instrument.Name, VerticalOptions = LayoutOptions.Center } },
-				});
-			}
-		}
-
-		this.profiles.ItemsSource = this.instruments.Select(item => item.Name).ToArray();
-		int selectedIndex = selected.HasValue ? Array.FindIndex(this.instruments, item => item.Id == selected.Value) : -1;
-		this.profiles.SelectedIndex = this.instruments.Length > 0 ? Math.Max(0, selectedIndex) : -1;
+		string[] names = [.. this.instruments.Select(item => item.Name)];
+		this.profiles.ItemsSource = names;
+		this.bookDefault.ItemsSource = names;
+		this.bookDefault.SelectedIndex = Array.FindIndex(this.instruments, item => item.Id == selectedDefault);
+		int selectedIndex = Array.FindIndex(this.instruments, item => item.Id == selected);
+		this.profiles.SelectedIndex = names.Length > 0 ? Math.Max(0, selectedIndex) : -1;
 		this.loadingProfiles = false;
-		this.LoadSongOptions();
+		this.LoadCapoMode();
 	}
 
-	private InstrumentProfileInfo? GetSelected()
-		=> this.profiles.SelectedIndex >= 0 && this.profiles.SelectedIndex < this.instruments.Length
-			? this.instruments[this.profiles.SelectedIndex] : null;
-
-	private void LoadSongOptions()
+	private void LoadCapoMode()
 	{
-		if (!this.loadingProfiles)
+		InstrumentProfileInfo? profile = this.GetProfile(this.profiles.SelectedIndex);
+		this.configurationId = profile?.Id;
+		this.profileDefaults.IsVisible = profile is not null;
+		this.profileHeading.Text = profile is null ? string.Empty : $"New song assignments for {profile.Name}";
+		this.defaultCapo.IsEnabled = profile is not null;
+		this.defaultCapo.SelectedIndex = profile is null ? -1 : (int)this.pendingCapoModes.GetValueOrDefault(profile.Id, profile.CapoMode);
+		this.UpdateCapoHelp();
+	}
+
+	private void UpdateCapoHelp()
+		=> this.capoHelp.Text = (InstrumentCapoMode)this.defaultCapo.SelectedIndex switch
 		{
-			try
-			{
-				this.CaptureOptions();
-				this.LoadSelectedOptions();
-			}
-			catch (Exception exception) when (exception is FormatException or OverflowException or ArgumentException)
-			{
-				this.status.Text = exception.Message;
-				this.loadingProfiles = true;
-				this.profiles.SelectedIndex = Array.FindIndex(this.instruments, item => item.Id == this.original?.InstrumentId);
-				this.loadingProfiles = false;
-			}
-		}
-	}
+			InstrumentCapoMode.None => "Leaves Capo fret blank to follow the song. Keeps the written chords.",
+			InstrumentCapoMode.Down => "Leaves Capo fret blank to follow the song. A capo of 5 lowers the written chords by five semitones.",
+			InstrumentCapoMode.Up => "Leaves Capo fret blank to follow the song. A capo of 5 raises the written chords by five semitones.",
+			InstrumentCapoMode.ConcertPitch => "Useful when the reference instrument has its own transpose or capo override. "
+				+ "Sets Capo fret to 0 and saves a fixed transpose when you add or reset the assignment.",
+			_ => string.Empty,
+		};
 
-	private void LoadSelectedOptions()
+	private void CaptureCapoMode()
 	{
-		this.original = this.songId is Guid song && this.GetSelected() is InstrumentProfileInfo profile
-			? this.snapshots[profile.Id] : null;
-		SongInstrumentOptions options = this.original is null ? new() : this.pendingOptions[this.original.InstrumentId];
-		this.transpose.Text = options.TransposeSemitones.ToString(CultureInfo.CurrentCulture);
-		this.capo.Text = options.CapoFret?.ToString(CultureInfo.CurrentCulture) ?? string.Empty;
-		this.behavior.SelectedIndex = (int)options.CapoBehavior;
-		this.spelling.SelectedIndex = (int)options.Spelling;
-		this.sheets = this.songId is Guid id ? [.. this.session.GetSongFiles(id).Where(file => !file.IsArchived && !file.IsRecoveryVersion)] : [];
-		this.files.ItemsSource = new List<string> { "Default sheet" }.Concat(this.sheets.Select(file => file.Name)).ToArray();
-		this.files.SelectedIndex = options.PreferredSongFileId is Guid fileId ? 1 + Array.FindIndex(this.sheets, file => file.Id == fileId) : 0;
-		this.UpdateOptionsEnabled();
-	}
-
-	private void HandleAssignmentChanged(Guid instrumentId)
-	{
-		if (!this.loadingProfiles && this.assignments[instrumentId].IsChecked && this.snapshots[instrumentId].SettingId is null
-			&& !this.assignmentDefaultsApplied.Contains(instrumentId))
+		if (this.configurationId is Guid id && this.defaultCapo.SelectedIndex >= 0)
 		{
-			try
-			{
-				this.CaptureOptions();
-				Guid? referenceId = this.session.Instruments.ResolveInstrument(this.songId!.Value);
-				if (referenceId == instrumentId)
-				{
-					referenceId = this.assignments.FirstOrDefault(pair => pair.Key != instrumentId && pair.Value.IsChecked).Key;
-				}
-
-				SongInstrumentOptions? reference = referenceId is Guid id && id != instrumentId
-					&& this.pendingOptions.TryGetValue(id, out SongInstrumentOptions? options) ? options : null;
-				this.pendingOptions[instrumentId] = this.session.Instruments.GetNewAssignmentOptions(this.songId!.Value, instrumentId, reference);
-				this.assignmentDefaultsApplied.Add(instrumentId);
-				if (this.original?.InstrumentId == instrumentId)
-				{
-					this.LoadSelectedOptions();
-				}
-			}
-			catch (Exception exception) when (exception is FormatException or OverflowException or ArgumentException)
-			{
-				this.status.Text = exception.Message;
-				this.assignments[instrumentId].IsChecked = false;
-			}
-		}
-
-		this.UpdateOptionsEnabled();
-	}
-
-	private void UpdateOptionsEnabled()
-		=> this.songOptions.IsEnabled = this.original is not null && this.assignments[this.original.InstrumentId].IsChecked;
-
-	private void CaptureOptions()
-	{
-		if (this.original is SongInstrumentSnapshot snapshot)
-		{
-			SongInstrumentOptions options = new(
-				int.Parse(this.transpose.Text, CultureInfo.CurrentCulture),
-				string.IsNullOrWhiteSpace(this.capo.Text) ? null : int.Parse(this.capo.Text, CultureInfo.CurrentCulture),
-				(CapoBehavior)this.behavior.SelectedIndex,
-				(AccidentalPreference)this.spelling.SelectedIndex,
-				this.files.SelectedIndex > 0 ? this.sheets[this.files.SelectedIndex - 1].Id : null);
-			if (options.TransposeSemitones is < -MaximumSemitones or > MaximumSemitones || options.CapoFret is < 0 or > MaximumSemitones)
-			{
-				throw new ArgumentException("Transpose must be -24 to +24 and capo must be blank or 0–24.");
-			}
-
-			this.pendingOptions[snapshot.InstrumentId] = options;
+			this.pendingCapoModes[id] = (InstrumentCapoMode)this.defaultCapo.SelectedIndex;
 		}
 	}
 
 	private async Task EditProfileAsync(bool create)
 		=> await this.RunAsync(async () =>
 		{
-			this.CaptureOptions();
-			InstrumentProfileInfo? originalProfile = create ? null : this.GetSelected();
-			if (create || originalProfile is not null)
+			this.CaptureCapoMode();
+			InstrumentProfileInfo? profile = create ? null : this.GetProfile(this.profiles.SelectedIndex);
+			if (create || profile is not null)
 			{
 				string? name = await this.DisplayPromptAsync(
-					"Instrument name",
-					"For example: Guitar, Piano, Bass or Vocal.",
-					initialValue: originalProfile?.Name ?? string.Empty).ConfigureAwait(true);
+					"Book instrument name",
+					"Enter a name for this instrument.",
+					initialValue: profile?.Name ?? string.Empty).ConfigureAwait(true);
 				if (name is not null)
 				{
-					Guid id = await Task.Run(() => this.session.Instruments.SaveProfileAsync(originalProfile, name, this.session.DeviceId))
-						.ConfigureAwait(true);
+					Guid id = await Task.Run(() => this.session.Instruments.SaveProfileAsync(profile, name, this.session.DeviceId)).ConfigureAwait(true);
 					this.changed = true;
+					this.RenamedInstrument |= profile is not null && !string.Equals(profile.Name, name.Trim(), StringComparison.Ordinal);
 					this.RefreshProfiles(id);
 				}
 			}
@@ -294,9 +205,9 @@ public sealed partial class InstrumentSettingsPage : ContentPage
 	private async Task DeleteProfileAsync()
 		=> await this.RunAsync(async () =>
 		{
-			this.CaptureOptions();
-			InstrumentProfileInfo? profile = this.GetSelected();
-			if (profile is not null && await this.DisplayAlertAsync("Delete instrument?", profile.Name, "Delete", "Cancel").ConfigureAwait(true))
+			this.CaptureCapoMode();
+			InstrumentProfileInfo? profile = this.GetProfile(this.profiles.SelectedIndex);
+			if (profile is not null && await this.DisplayAlertAsync("Delete this book instrument?", profile.Name, "Delete", "Cancel").ConfigureAwait(true))
 			{
 				await Task.Run(() => this.session.Instruments.DeleteProfileAsync(profile, this.session.DeviceId)).ConfigureAwait(true);
 				this.changed = true;
@@ -304,65 +215,27 @@ public sealed partial class InstrumentSettingsPage : ContentPage
 			}
 		}).ConfigureAwait(true);
 
-	private async Task SaveAsync(bool reset)
+	private async Task SaveAsync()
 		=> await this.RunAsync(async () =>
 		{
-			InstrumentProfileInfo? profile = this.GetSelected();
-			if (this.songId.HasValue)
+			this.CaptureCapoMode();
+			Guid? selectedDefault = this.GetProfile(this.bookDefault.SelectedIndex)?.Id;
+			Guid? newDefault = selectedDefault == this.initialInstrument ? null : selectedDefault;
+			var modes = this.instruments.Where(item => this.pendingCapoModes.GetValueOrDefault(item.Id, item.CapoMode) != item.CapoMode)
+				.Select(item => (item, this.pendingCapoModes[item.Id])).ToArray();
+			if (newDefault.HasValue || modes.Length > 0)
 			{
-				if (this.original is null)
+				await Task.Run(() => this.session.Instruments.SaveDefaultsAsync(
+					this.bookId, this.settingsRevision, newDefault, modes, this.session.DeviceId)).ConfigureAwait(true);
+				if (newDefault.HasValue)
 				{
-					throw new InvalidOperationException("Choose or create an instrument first.");
+					this.session.ActiveInstrumentId = null;
 				}
 
-				SongInstrumentSnapshot original = this.original;
-				if (reset)
-				{
-					this.pendingOptions[original.InstrumentId] = this.session.Instruments.GetNewAssignmentOptions(this.songId.Value, original.InstrumentId);
-				}
-				else
-				{
-					this.CaptureOptions();
-				}
-
-				SetlistEntrySettings? clear = null;
-				if (this.entry?.TransposeSemitones is not null
-					&& (this.entry.InstrumentProfileId is null || this.entry.InstrumentProfileId == profile?.Id)
-					&& await this.DisplayAlertAsync(
-						"Clear this entry's transpose?",
-						"Use these song-for-instrument settings for this setlist entry too? Its separate transpose override will be cleared.",
-						"Save and Clear Entry",
-						"Keep Entry Override").ConfigureAwait(true))
-				{
-					clear = this.entry;
-				}
-
-				var updates = this.snapshots.Values
-					.Where(item => this.assignments[item.InstrumentId].IsChecked != item.SettingId.HasValue
-						|| this.pendingOptions[item.InstrumentId] != item.Options || (clear is not null && item.InstrumentId == original.InstrumentId))
-					.Select(item => (item, this.assignments[item.InstrumentId].IsChecked
-						? this.pendingOptions[item.InstrumentId] : null)).ToArray();
-				if (updates.Length > 0)
-				{
-					await Task.Run(() => this.session.Instruments.SaveSongSettingsBatchAsync(
-						updates, this.session.DeviceId, clear, clearEntryInstrumentId: original.InstrumentId)).ConfigureAwait(true);
-				}
-			}
-			else
-			{
-				if (profile is null)
-				{
-					throw new InvalidOperationException("Choose a default instrument.");
-				}
-
-				await Task.Run(() => this.session.Instruments.SaveDefaultAsync(
-					this.bookId, this.settingsRevision, profile.Id, this.session.DeviceId)).ConfigureAwait(true);
+				this.changed = true;
 			}
 
-			this.session.ActiveInstrumentId = null;
-			this.changed = true;
-			await this.Navigation.PopAsync().ConfigureAwait(true);
-			this.completion.TrySetResult(true);
+			await this.LeaveAsync().ConfigureAwait(true);
 		}).ConfigureAwait(true);
 
 	private async Task RunAsync(Func<Task> operation)
@@ -372,10 +245,10 @@ public sealed partial class InstrumentSettingsPage : ContentPage
 			this.busy = true;
 			try
 			{
+				this.status.Text = string.Empty;
 				await operation().ConfigureAwait(true);
 			}
-			catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or FormatException
-				or OverflowException or IOException or UnauthorizedAccessException)
+			catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException)
 			{
 				this.status.Text = exception.Message;
 			}
@@ -386,45 +259,29 @@ public sealed partial class InstrumentSettingsPage : ContentPage
 		}
 	}
 
-	private bool HasPendingChanges()
-	{
-		bool result;
-		try
-		{
-			this.CaptureOptions();
-			result = this.songId.HasValue ? this.snapshots.Values.Any(item =>
-				this.assignments[item.InstrumentId].IsChecked != item.SettingId.HasValue
-				|| (this.assignments[item.InstrumentId].IsChecked && this.pendingOptions[item.InstrumentId] != item.Options))
-				: this.GetSelected()?.Id != this.initialInstrument;
-		}
-		catch (Exception exception) when (exception is ArgumentException or FormatException or OverflowException)
-		{
-			result = true;
-		}
-
-		return result;
-	}
-
 	private async Task CloseAsync()
 	{
 		if (!this.busy && !this.leaving)
 		{
 			this.leaving = true;
-			this.IsEnabled = false;
 			try
 			{
-				await ScreenNavigation.LeaveEditorAsync(this, this.HasPendingChanges(), () => this.SaveAsync(false), async () =>
-				{
-					await this.Navigation.PopAsync().ConfigureAwait(true);
-					this.completion.TrySetResult(this.changed);
-				}).ConfigureAwait(true);
+				this.CaptureCapoMode();
+				bool pending = this.GetProfile(this.bookDefault.SelectedIndex)?.Id != this.initialInstrument
+					|| this.instruments.Any(item => this.pendingCapoModes.GetValueOrDefault(item.Id, item.CapoMode) != item.CapoMode);
+				await ScreenNavigation.LeaveEditorAsync(this, pending, this.SaveAsync, this.LeaveAsync).ConfigureAwait(true);
 			}
 			finally
 			{
-				this.IsEnabled = true;
 				this.leaving = false;
 			}
 		}
+	}
+
+	private async Task LeaveAsync()
+	{
+		await this.Navigation.PopAsync().ConfigureAwait(true);
+		this.completion.TrySetResult(this.changed);
 	}
 
 	#endregion

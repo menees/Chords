@@ -2,21 +2,22 @@ using System.Numerics;
 
 namespace Menees.Chords.Book.Maui;
 
-/// <summary>Column widths shared by a catalog header and all realized rows.</summary>
+/// <summary>Column positions and widths shared by a catalog header and all realized rows.</summary>
 public sealed class CatalogColumnLayout
 {
-	internal static readonly CatalogColumn[] ColumnOrder =
-	[
-		CatalogColumn.None, CatalogColumn.Artist, CatalogColumn.Key, CatalogColumn.Tempo, CatalogColumn.Capo,
-		CatalogColumn.Tags, CatalogColumn.Songs, CatalogColumn.Date, CatalogColumn.Duration,
-	];
+	internal const CatalogColumn BylineCandidates = CatalogColumn.Artist | CatalogColumn.Tags | CatalogColumn.Instruments;
 
-	internal static readonly CatalogColumnLayout Empty = new(CatalogColumn.None, Array.ConvertAll(ColumnOrder, _ => new GridLength(0)));
+	internal static readonly int MeasurementCount = IndexOf(CatalogColumn.Compact);
 
-	private CatalogColumnLayout(CatalogColumn fields, GridLength[] widths)
+	internal static readonly CatalogColumnLayout Empty = new(CatalogColumn.None, [new(0)], new int[MeasurementCount]);
+
+	private readonly int[] positions;
+
+	private CatalogColumnLayout(CatalogColumn fields, GridLength[] widths, int[] positions)
 	{
 		this.Fields = fields;
 		this.Widths = widths;
+		this.positions = positions;
 	}
 
 	internal CatalogColumn Fields { get; }
@@ -26,27 +27,46 @@ public sealed class CatalogColumnLayout
 	internal static int IndexOf(CatalogColumn field)
 		=> field == CatalogColumn.None ? 0 : BitOperations.TrailingZeroCount((uint)field) + 1;
 
-	internal static bool IsByline(CatalogColumn fields, CatalogColumn field)
-		=> (fields & CatalogColumn.Compact) != 0 && field is CatalogColumn.Artist or CatalogColumn.Tags;
-
 	internal static CatalogColumnLayout Create(
-		CatalogColumn fields, ReadOnlySpan<double> natural, ReadOnlySpan<double> headers, double compactTitle, double available)
+		CatalogColumn fields,
+		CatalogColumn bylines,
+		ReadOnlySpan<CatalogColumn> order,
+		ReadOnlySpan<double> natural,
+		ReadOnlySpan<double> headers,
+		double compactTitle,
+		double available)
 	{
-		GridLength[] widths = new GridLength[ColumnOrder.Length];
-		Array.Fill(widths, new GridLength(0));
-		double preferred = 0;
-		double minimum = 0;
-		for (int index = 0; index < ColumnOrder.Length; index++)
+		CatalogColumn gridFields = fields & ~(CatalogColumn.Compact | bylines);
+		int columnCount = 1 + BitOperations.PopCount((uint)gridFields);
+		GridLength[] widths = new GridLength[columnCount];
+		int[] positions = new int[MeasurementCount];
+		Span<double> headingWidths = stackalloc double[columnCount];
+
+		double titleWidth = (fields & CatalogColumn.Compact) != 0 ? Math.Max(natural[0], compactTitle) : natural[0];
+		double preferred = Math.Max(headers[0], titleWidth);
+		double minimum = headers[0];
+		widths[0] = new(preferred);
+		headingWidths[0] = minimum;
+
+		int column = 1;
+		int byline = 1;
+		foreach (CatalogColumn field in order)
 		{
-			CatalogColumn field = ColumnOrder[index];
-			if (index == 0 || ((fields & field) != 0 && !IsByline(fields, field)))
+			int index = IndexOf(field);
+			if ((gridFields & field) != 0)
 			{
-				double value = index == 0 && (fields & CatalogColumn.Compact) != 0
-					? Math.Max(natural[index], compactTitle) : natural[index];
-				double width = Math.Max(headers[index], value);
-				widths[index] = new(width);
+				double heading = headers[index];
+				double width = Math.Max(heading, natural[index]);
+				positions[index] = column;
+				widths[column] = new(width);
+				headingWidths[column] = heading;
 				preferred += width;
-				minimum += headers[index];
+				minimum += heading;
+				column++;
+			}
+			else if ((bylines & field) != 0)
+			{
+				positions[index] = -byline++;
 			}
 		}
 
@@ -56,14 +76,17 @@ public sealed class CatalogColumnLayout
 			double headerScale = minimum > available ? available / minimum : 1;
 			for (int index = 0; index < widths.Length; index++)
 			{
-				if (widths[index].Value > 0)
-				{
-					double heading = headers[index];
-					widths[index] = new((heading * headerScale) + ((widths[index].Value - heading) * compression));
-				}
+				double heading = headingWidths[index];
+				widths[index] = new((heading * headerScale) + ((widths[index].Value - heading) * compression));
 			}
 		}
 
-		return new(fields, widths);
+		return new(fields, widths, positions);
 	}
+
+	internal bool HasSamePlacement(CatalogColumnLayout other)
+		=> this.Fields == other.Fields && this.positions.AsSpan().SequenceEqual(other.positions);
+
+	// Negative positions identify the stacked rows beneath Title.
+	internal int PositionOf(CatalogColumn field) => this.positions[IndexOf(field)];
 }

@@ -105,6 +105,8 @@ internal static class NativeSongBrowserBenchmark
 		// This new, private fixture has no prior state to preserve. The benchmark measures normal
 		// opening and browsing after fixture generation, and exercises no production writes here.
 		ChordDatabase database = ChordDatabase.Create("10,000-song browsing benchmark", device);
+		Guid instrument = Guid.CreateVersion7();
+		database.InstrumentProfiles.Add(new() { Id = instrument, Name = "Acoustic Guitar", Revision = RevisionStamp.Initial(device) });
 		byte[] standard = Encoding.UTF8.GetBytes("[C]A synthetic line for the browsing benchmark.");
 		byte[] chart = Encoding.UTF8.GetBytes(string.Join('\n',
 			Enumerable.Range(1, 120).Select(line => $"[C]Synthetic lyric line {line} [G]for a paginated chart.")));
@@ -128,6 +130,14 @@ internal static class NativeSongBrowserBenchmark
 			song.MetadataOverrides["key"] = [index % 2 == 0 ? "C" : "F#m"];
 			if (index % 4 == 0) song.MetadataOverrides["capo"] = [(index % 6).ToString(CultureInfo.InvariantCulture)];
 			database.Songs.Add(song);
+			if (index % 10 == 1)
+			{
+				database.SongInstrumentSettings.Add(new()
+				{
+					Id = Guid.CreateVersion7(), SongId = songId, InstrumentProfileId = instrument, Revision = revision,
+				});
+			}
+
 			string relativePath = PortableManagedFileName.Create(prefix, fileId, ".cho");
 			byte[] bytes = isChart ? chart : standard;
 			database.SongFiles.Add(new()

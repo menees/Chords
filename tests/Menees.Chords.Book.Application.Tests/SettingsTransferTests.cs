@@ -102,6 +102,33 @@ public sealed class SettingsTransferTests
 	}
 
 	[TestMethod]
+	public async Task EditorPreferencePreservesSiblingSettingsAndRejectsAStaleDraft()
+	{
+		var token = this.TestContext.CancellationToken;
+		InMemoryBookStore store = new();
+		Guid device = Guid.NewGuid();
+		BookLocation location = await store.CreateBookAsync("Options", device, token);
+		BookApplicationSession session = new();
+		await session.ActivateAsync(store, location, token);
+		Guid bookId = session.Database!.Id;
+		bool original = session.Database.BookSettings.UseLongChordProDirectiveNames;
+		await session.SaveDisplaySettingsAsync(null, new DisplayProfile { FontSize = 26 }, device, token);
+		DisplayProfile latestDisplay = session.Database.BookSettings.DefaultDisplayProfile;
+		await session.SaveEditorDirectiveNamesAsync(bookId, original, !original, device, token);
+		session.Database.BookSettings.DefaultDisplayProfile.ShouldBeSameAs(latestDisplay);
+		SettingsTransferService transfer = new(session);
+		SettingsTransferService.Read(transfer.Export()).UseLongChordProDirectiveNames.ShouldBe(!original);
+
+		string committed = await store.ReadDatabaseJsonAsync(location, token);
+		await Should.ThrowAsync<InvalidOperationException>(() => session.SaveEditorDirectiveNamesAsync(bookId, original, !original, device, token));
+		await Should.ThrowAsync<InvalidOperationException>(() => session.SaveEditorDirectiveNamesAsync(Guid.NewGuid(), !original, original, device, token));
+		(await store.ReadDatabaseJsonAsync(location, token)).ShouldBe(committed);
+		await session.ReloadAsync(token);
+		session.Database!.BookSettings.DefaultDisplayProfile.FontSize.ShouldBe(26);
+		session.Database.BookSettings.UseLongChordProDirectiveNames.ShouldBe(!original);
+	}
+
+	[TestMethod]
 	public async Task UnicodeSettingsAtFieldLimitsRoundTripThroughFile()
 	{
 		var token = this.TestContext.CancellationToken;

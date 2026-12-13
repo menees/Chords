@@ -57,12 +57,6 @@ public sealed partial class BookSession
 			() => this.application.SaveSetlistEntrySettingsAsync(original, fileId, transpose, instrumentId, this.DeviceId, cancellationToken),
 			cancellationToken);
 
-	public DisplayProfile GetDisplaySettings(Guid? songId)
-		=> this.application.GetDisplaySettings(songId);
-
-	public Task SaveDisplaySettingsAsync(Guid? songId, DisplayProfile? profile, CancellationToken cancellationToken = default)
-		=> Task.Run(() => this.application.SaveDisplaySettingsAsync(songId, profile, this.DeviceId, cancellationToken), cancellationToken);
-
 	public IReadOnlyList<BookSongGroup> GroupSongs(IReadOnlyList<Guid> songIds, string field)
 		=> this.application.GroupSongs(songIds, field);
 
@@ -163,6 +157,9 @@ public sealed partial class BookSession
 	public Task<Guid> DuplicateSongFileAsync(Guid songId, Guid fileId, CancellationToken cancellationToken = default)
 		=> Task.Run(() => this.application.DuplicateSongFileAsync(songId, fileId, this.DeviceId, cancellationToken), cancellationToken);
 
+	public Task<Guid> CopySongFileToSongAsync(Guid songId, Guid fileId, Guid destinationId, CancellationToken cancellationToken = default)
+		=> Task.Run(() => this.application.CopySongFileToSongAsync(songId, fileId, destinationId, this.DeviceId, cancellationToken), cancellationToken);
+
 	public Task SetSongFilePositionAsync(Guid songId, Guid fileId, int position, CancellationToken cancellationToken = default)
 		=> Task.Run(() => this.application.SetSongFilePositionAsync(songId, fileId, position, this.DeviceId, cancellationToken), cancellationToken);
 
@@ -223,5 +220,14 @@ public sealed partial class BookSession
 		string? text,
 		CancellationToken cancellationToken = default)
 		=> this.application.SaveSongEditAsync(original, title, artists, tags, text, this.DeviceId, cancellationToken);
+	#endregion
+
+	#region Internal Methods
+
+	internal Task SaveEditorDirectiveNamesAsync(Guid bookId, bool previous, bool useLongNames, CancellationToken cancellationToken = default)
+		=> Task.Run(
+			() => this.application.SaveEditorDirectiveNamesAsync(bookId, previous, useLongNames, this.DeviceId, cancellationToken),
+			cancellationToken);
+
 	#endregion
 }
