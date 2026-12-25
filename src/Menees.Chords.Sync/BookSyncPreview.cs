@@ -30,19 +30,23 @@ public sealed class BookSyncPreview
 		HashSet<Guid> targetSongs = [.. target.Songs.Select(song => song.Id)];
 		this.LocalRemovedSongCount = local.Songs.Count(song => !targetSongs.Contains(song.Id));
 		this.CloudRemovedSongCount = document.Direction == SyncDirection.UpdateThisDevice
-			? 0 : cloud?.Songs.Count(song => !targetSongs.Contains(song.Id)) ?? 0;
+			? 0
+			: cloud?.Songs.Count(song => !targetSongs.Contains(song.Id)) ?? 0;
 		HashSet<Guid> targetFiles = [.. target.SongFiles.Select(file => file.Id)];
 		this.LocalRemovedSheetCount = local.SongFiles.Count(file => !targetFiles.Contains(file.Id));
 		this.CloudRemovedSheetCount = document.Direction == SyncDirection.UpdateThisDevice
-			? 0 : cloud?.SongFiles.Count(file => !targetFiles.Contains(file.Id)) ?? 0;
-		this.ConflictDescriptions = document.Conflicts.Count == 0 ? Array.Empty<string>()
+			? 0
+			: cloud?.SongFiles.Count(file => !targetFiles.Contains(file.Id)) ?? 0;
+		this.ConflictDescriptions = document.Conflicts.Count == 0
+			? Array.Empty<string>()
 			: DescribeConflicts(document.Conflicts, target, local, cloud);
 		bool localChanged = document.TargetJson != document.LocalJson
 			&& document.TargetJson != (canonicalLocal ??= DatabaseJson.Serialize(local));
 		bool cloudChanged = cloud is null || (document.Direction != SyncDirection.UpdateThisDevice
 			&& document.CloudCommitJson != document.CloudJson
 			&& document.CloudCommitJson != (document.CloudJson == document.LocalJson
-				? canonicalLocal ?? DatabaseJson.Serialize(local) : canonicalCloud ?? DatabaseJson.Serialize(cloud)));
+				? canonicalLocal ?? DatabaseJson.Serialize(local)
+				: canonicalCloud ?? DatabaseJson.Serialize(cloud)));
 		this.HasChanges = resumed || upgradeLocal || localChanged || cloudChanged
 			|| (upgradeCloud && document.Direction != SyncDirection.UpdateThisDevice) || document.Assets.Any(asset => asset.Stage || asset.Upload);
 	}
@@ -100,7 +104,7 @@ public sealed class BookSyncPreview
 	private static ReadOnlyCollection<string> DescribeConflicts(
 		IReadOnlyList<SyncConflict> conflicts, ChordDatabase target, ChordDatabase local, ChordDatabase? cloud)
 	{
-		Dictionary<string, string> names = new(StringComparer.Ordinal);
+		Dictionary<string, string> names = [with(StringComparer.Ordinal)];
 		foreach (ChordDatabase database in new[] { target, local, cloud }.OfType<ChordDatabase>())
 		{
 			Dictionary<Guid, string> songs = database.Songs.ToDictionary(song => song.Id, song => song.Title);

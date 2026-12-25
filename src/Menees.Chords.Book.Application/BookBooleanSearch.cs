@@ -113,14 +113,14 @@ internal static partial class BookBooleanSearch
 
 	private sealed class CatalogQueryBuilder(Term[] terms) : IQueryBuilder<Expression>
 	{
-		public Expression Build(IQueryNode node) => node switch
+		public Expression Build(IQueryNode queryNode) => queryNode switch
 		{
 			ModifierQueryNode { Modifier: Modifier.MOD_NOT } modifier => new Negation(this.Build(modifier.GetChild())),
 			ModifierQueryNode modifier => this.Build(modifier.GetChild()),
 			GroupQueryNode group => this.Build(group.GetChild()),
 			BooleanQueryNode group => new BookSearchQuery.Group([.. group.GetChildren().Select(this.Build)], group is OrQueryNode),
 			FieldQueryNode field => terms[int.Parse(field.GetTextAsString().AsSpan(1), CultureInfo.InvariantCulture)],
-			_ => throw new InvalidOperationException($"Unexpected Lucene query node {node.GetType().Name}."),
+			_ => throw new InvalidOperationException($"Unexpected Lucene query node {queryNode.GetType().Name}."),
 		};
 	}
 

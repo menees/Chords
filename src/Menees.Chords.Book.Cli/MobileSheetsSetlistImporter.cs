@@ -212,7 +212,7 @@ internal static class MobileSheetsSetlistImporter
 		ChordDatabase database,
 		Dictionary<int, LegacySong> legacySongs)
 	{
-		Dictionary<string, Guid> managedSongs = new(StringComparer.OrdinalIgnoreCase);
+		Dictionary<string, Guid> managedSongs = [with(StringComparer.OrdinalIgnoreCase)];
 		foreach (SongFile file in database.SongFiles)
 		{
 			string originalName = GetOriginalFileName(file);

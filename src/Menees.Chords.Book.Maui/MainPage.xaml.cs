@@ -26,17 +26,18 @@ public partial class MainPage : ContentPage
 	private const int HistoryFlushSeconds = 30;
 	private readonly WindowsSongListPosition songListPosition = new();
 	private readonly SongGroupCollection songGroups = [];
-	private readonly Dictionary<string, Button> songJumpButtons = new(StringComparer.Ordinal);
+	private readonly Dictionary<string, Button> songJumpButtons = [with(StringComparer.Ordinal)];
 	private readonly WindowsSongSelection songSelection;
 	private readonly WindowsCatalogTextMeasure catalogTextMeasure = new();
 	private readonly Queue<string> pendingFiles = [];
-	private readonly HashSet<string> pendingFilePaths = new(StringComparer.OrdinalIgnoreCase);
+	private readonly HashSet<string> pendingFilePaths = [with(StringComparer.OrdinalIgnoreCase)];
 	private readonly Dictionary<(Guid Song, Guid? Setlist), int> quickTransposeOffsets = [];
 
 	private readonly IDispatcherTimer historyTimer;
 	private readonly IDispatcherTimer metronomeTimer;
 	private readonly BookSession session;
 	private readonly IWindowsPicker picker;
+	private readonly IClipboard clipboard;
 	private readonly IMetronomeEngine metronome;
 	private readonly WindowsDocumentViewer documentViewer;
 	private readonly DocumentPositionStore positionStore = new();
@@ -90,7 +91,7 @@ public partial class MainPage : ContentPage
 
 	#region Constructors
 
-	public MainPage(BookSession session, IWindowsPicker picker, IMetronomeEngine metronome)
+	public MainPage(BookSession session, IWindowsPicker picker, IMetronomeEngine metronome, IClipboard? clipboard = null)
 	{
 		this.InitializeComponent();
 		this.songSelection = new(this.SongList, this.SelectFromModifiedTap);
@@ -105,6 +106,7 @@ public partial class MainPage : ContentPage
 		this.songColumns = SongColumnSettings.Load(session.DeviceId);
 		this.NavigatedTo += (_, _) => _ = this.ProcessPendingFilesAsync();
 		this.picker = picker;
+		this.clipboard = clipboard ?? Clipboard.Default;
 		this.metronome = metronome;
 		this.metronomeTimer = this.Dispatcher.CreateTimer();
 		this.metronomeTimer.Interval = TimeSpan.FromMilliseconds(50);
@@ -906,17 +908,23 @@ public partial class MainPage : ContentPage
 		}
 		else if (grouping == "title")
 		{
-			groups = [.. this.visibleSongs
-				.GroupBy(song => GetSectionKey(song.Title), StringComparer.Ordinal)
-				.Select(group => new SongGroup(group.Key, group))
-				.OrderBy(group => group.Key == "#" ? 0 : 1).ThenBy(group => group.Key, StringComparer.Ordinal)];
+			groups =
+			[
+				.. this.visibleSongs
+					.GroupBy(song => GetSectionKey(song.Title), StringComparer.Ordinal)
+					.Select(group => new SongGroup(group.Key, group))
+					.OrderBy(group => group.Key == "#" ? 0 : 1).ThenBy(group => group.Key, StringComparer.Ordinal),
+			];
 		}
 		else if (grouping is not null)
 		{
 			Dictionary<Guid, SongRow> rows = this.visibleSongs.ToDictionary(song => song.Id);
 			Guid[] songIds = [.. this.visibleSongs.Select(song => song.Id)];
-			groups = [.. this.session.GroupSongs(songIds, grouping)
-				.Select(group => new SongGroup(group.Name, group.SongIds.Select(id => rows[id])))];
+			groups =
+			[
+				.. this.session.GroupSongs(songIds, grouping)
+					.Select(group => new SongGroup(group.Name, group.SongIds.Select(id => rows[id]))),
+			];
 		}
 
 		return groups;
@@ -1101,6 +1109,7 @@ public partial class MainPage : ContentPage
 		this.documentViewer.Clear();
 		this.positionStore.Flush();
 		this.currentPositionKey = null;
+		this.CopyTitleAndArtistButton.CommandParameter = null;
 		this.quickTransposeTarget = null;
 		this.showingHtmlChart = false;
 		this.UpdatePerformanceToolbar();
@@ -1116,7 +1125,8 @@ public partial class MainPage : ContentPage
 		this.ManagementSurface.IsVisible = true;
 		this.UpdateBackButton();
 		CollectionView browser = this.SetlistSurface.IsVisible
-			? (this.SetlistDetail.IsVisible ? this.SetlistEntries : this.SetlistList) : this.SongList;
+			? (this.SetlistDetail.IsVisible ? this.SetlistEntries : this.SetlistList)
+			: this.SongList;
 		this.songListPosition.Restore(
 			this.SongList,
 			scrollToTop: returningToRecent && this.CurrentViewSort?.Field is null,
@@ -1204,7 +1214,7 @@ public partial class MainPage : ContentPage
 			this.SetlistDetailMetadata.Text = string.Empty;
 		}
 
-		this.selectedSetlistEntries = new(entries);
+		this.selectedSetlistEntries = [with(entries)];
 		this.SizeSetlistSongColumns(entries);
 		this.SetlistEntryHeader.IsVisible = this.selectedSetlistEntries.Count > 0;
 		this.SetlistEntries.ItemsSource = this.selectedSetlistEntries;
@@ -1311,7 +1321,7 @@ public partial class MainPage : ContentPage
 	private void UpdateSongJumps(IEnumerable<(string Label, SongRow Song, SongGroup? Group)> jumps)
 	{
 		IList<IView> children = this.JumpLetters.Children;
-		HashSet<string> active = new(StringComparer.Ordinal);
+		HashSet<string> active = [with(StringComparer.Ordinal)];
 		List<Button> ordered = [];
 		foreach ((string label, SongRow song, SongGroup? group) in jumps)
 		{
@@ -1415,7 +1425,7 @@ public partial class MainPage : ContentPage
 		}
 	}
 
-	private async Task RunUiOperationAsync(Func<Task> operation)
+	private async Task RunUiOperationAsync(Func<Task> operation, string? errorTitle = null)
 	{
 		try
 		{
@@ -1425,6 +1435,10 @@ public partial class MainPage : ContentPage
 		catch (Exception exception)
 		{
 			this.Status.Text = exception.Message;
+			if (errorTitle is not null)
+			{
+				await this.DisplayAlertAsync(errorTitle, exception.Message, "OK").ConfigureAwait(true);
+			}
 		}
 #pragma warning restore CA1031
 	}
@@ -1530,7 +1544,8 @@ public partial class MainPage : ContentPage
 		await this.RunUiOperationAsync(async () =>
 		{
 			Guid? entryId = this.performanceSetlistId.HasValue && index >= 0 && index < this.performanceEntryIds.Count
-				? this.performanceEntryIds[index] : null;
+				? this.performanceEntryIds[index]
+				: null;
 			if (entryId.HasValue && this.currentPositionKey?.EntryId is Guid previousEntry && previousEntry != entryId
 				&& this.session.Database!.BookSettings.StopMetronomeOnSetlistTransition)
 			{
@@ -1558,6 +1573,7 @@ public partial class MainPage : ContentPage
 				this.UpdatePerformanceSongMenu(song);
 				this.performanceContextName = contextName;
 				this.PerformanceTitle.Text = presentation.Title;
+				this.CopyTitleAndArtistButton.CommandParameter = song;
 				this.UpdateQuickTranspose(transposeTarget, presentation.OriginalKey, transposeOffset);
 				this.PerformanceContext.Text = contextName is null ? string.Empty : contextName + " ·";
 				this.PerformanceContext.IsVisible = contextName is not null;
@@ -1578,10 +1594,12 @@ public partial class MainPage : ContentPage
 					this.QuickNotation.IsEnabled = this.showingHtmlChart && !this.performanceLocked;
 					this.QuickTranspose.IsEnabled = this.QuickNotation.IsEnabled;
 					Func<Stream>? openPdf = presentation.PdfPath is string path
-						? () => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1, FileOptions.SequentialScan) : null;
+						? () => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 1, FileOptions.SequentialScan)
+						: null;
 					this.currentPositionKey = new(song.Id, entryId, presentation.FileId);
 					DocumentViewerPosition? savedPosition = restorePosition
-						? this.positionStore.GetHistory(this.session.Database!.Id).Find(this.currentPositionKey) : null;
+						? this.positionStore.GetHistory(this.session.Database!.Id).Find(this.currentPositionKey)
+						: null;
 					DocumentViewerContent content = new(presentation.Html, openPdf, savedPosition, this.session.Database!.BookSettings.InputBindings);
 					await this.LoadPerformanceSheetAsync(content, generation, startAtEnd).ConfigureAwait(true);
 					if (generation == this.viewerGeneration)
@@ -1662,7 +1680,8 @@ public partial class MainPage : ContentPage
 		int updatedSongCount = this.session.LastMetadataRefresh?.UpdatedSongCount ?? 0;
 		string result = updatedSongCount > 0 ? $"{status} Refreshed directive metadata for {updatedSongCount:N0} song(s)." : status;
 		IReadOnlyList<ExternalBookProblem> problems = this.session.LastMetadataRefresh?.Problems ?? [];
-		return problems.Count == 0 ? result
+		return problems.Count == 0
+			? result
 			: $"{result} Metadata refresh skipped {problems.Count:N0} sheet(s); existing catalog data retained. See Options > Validate Book.";
 	}
 

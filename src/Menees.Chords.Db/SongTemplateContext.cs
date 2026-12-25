@@ -3,7 +3,7 @@ namespace Menees.Chords.Db;
 /// <summary>Supplies normalized song values to a compiled display template.</summary>
 public sealed class SongTemplateContext
 {
-	private readonly Dictionary<string, IReadOnlyList<string>> values = new(StringComparer.OrdinalIgnoreCase);
+	private readonly Dictionary<string, IReadOnlyList<string>> values = [with(StringComparer.OrdinalIgnoreCase)];
 
 	/// <summary>Initializes a new instance of the <see cref="SongTemplateContext"/> class.</summary>
 	/// <param name="song">The song whose values should be exposed.</param>

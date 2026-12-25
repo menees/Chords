@@ -8,6 +8,8 @@
 	<PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
 		<OutputType>WinExe</OutputType>
 		<UseMaui>true</UseMaui>
+		<!-- Windows selection, focus and viewport restoration use ListViewBase and ItemTemplateContext. -->
+		<UseWindowsCollectionView2Handler>false</UseWindowsCollectionView2Handler>
 		<MauiEnableXamlCBindingWithSourceCompilation>true</MauiEnableXamlCBindingWithSourceCompilation>
 		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 		<SingleProject>true</SingleProject>
@@ -67,19 +69,25 @@
 		<Error Condition="!Exists('Resources\Editor\vendor\view\dist\index.js')" Text="CodeMirror assets are missing. Restore the pinned libman.json dependencies before building." />
 	</Target>
 	<!-- The .NET satellite filter does not cover native Windows App SDK MUI payloads. Exclude before copying. -->
-	<Target Name="SelectSupportedWindowsResourceLanguages" BeforeTargets="AddMicrosoftWindowsAppSDKPayloadFiles"
-		DependsOnTargets="ExtractMicrosoftWindowsAppSDKMsixFiles"
+	<Target Name="SelectSupportedWindowsResourceLanguages" BeforeTargets="AddMicrosoftWindowsAppSDKPayloadFilesFromComponents"
+		DependsOnTargets="GetWindowsAppSDKNativePlatform"
 		Condition="$([MSBuild]::IsOSPlatform('Windows')) And '$(WindowsAppSDKSelfContained)' == 'true'">
 		<ItemGroup>
-			<_SupportedWindowsResourceLanguage Include="$(SupportedResourceLanguages)" />
-			<_SupportedWindowsMui Include="@(_SupportedWindowsResourceLanguage->'$(MicrosoftWindowsAppSDKMsixContent)\%(Identity)\*.mui')" />
-			<MicrosoftWindowsAppSDKFilesExcluded Include="$(MicrosoftWindowsAppSDKMsixContent)\**\*.mui" Exclude="@(_SupportedWindowsMui)" />
-			<MicrosoftWindowsAppSDKFilesExcluded Include="$(MicrosoftWindowsAppSDKMsixContent)\**\RestartAgent.exe;$(MicrosoftWindowsAppSDKMsixContent)\**\NPUDetect.dll" />
-			<MicrosoftWindowsAppSDKFilesExcluded Include="$(MicrosoftWindowsAppSDKMsixContent)\**\WindowsAppRuntime.png;$(MicrosoftWindowsAppSDKMsixContent)\**\workloads*.json" />
+			<_WindowsNativeRoot Include="@(WindowsAppSdkComponentPackages->'%(Identity)runtimes-framework\win-$(NativePlatform)\native')" />
+		</ItemGroup>
+		<ItemGroup>
+			<_WindowsMui Include="%(_WindowsNativeRoot.Identity)\**\*.mui" />
+		</ItemGroup>
+		<ItemGroup>
+			<MicrosoftWindowsAppSDKFilesExcluded Include="@(_WindowsMui)"
+				Condition="!$([System.String]::Copy(';$(SupportedResourceLanguages);').ToUpperInvariant().Contains(';$([System.String]::Copy('%(_WindowsMui.RecursiveDir)').TrimEnd('\').ToUpperInvariant());'))" />
+			<MicrosoftWindowsAppSDKFilesExcluded Include="%(_WindowsNativeRoot.Identity)\**\RestartAgent.exe;%(_WindowsNativeRoot.Identity)\**\NPUDetect.dll" />
+			<MicrosoftWindowsAppSDKFilesExcluded Include="%(_WindowsNativeRoot.Identity)\**\WindowsAppRuntime.png;%(_WindowsNativeRoot.Identity)\**\workloads*.json" />
+			<_EnglishWinUIResources Include="%(_WindowsNativeRoot.Identity)\en-us\Microsoft.ui.xaml.dll.mui" Condition="Exists('%(_WindowsNativeRoot.Identity)\en-us\Microsoft.ui.xaml.dll.mui')" />
 		</ItemGroup>
 		<Error Condition="!$([System.String]::Copy(';$(SupportedResourceLanguages);').Contains(';$(DefaultLanguage);'))"
 			Text="The default resource language must be included in SupportedResourceLanguages." />
-		<Error Condition="!Exists('$(MicrosoftWindowsAppSDKMsixContent)\en-us\Microsoft.ui.xaml.dll.mui')"
+		<Error Condition="'@(_EnglishWinUIResources)' == ''"
 			Text="The Windows App SDK English fallback resources are missing." />
 	</Target>
 	<!-- Remove unused SDK assets and API documentation from every Windows publish, including direct dotnet publish. -->

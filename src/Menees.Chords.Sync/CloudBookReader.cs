@@ -71,7 +71,7 @@ public static class CloudBookReader
 
 	internal static Dictionary<string, CloudReplicaItem> IndexItems(CloudChangeSet listing)
 	{
-		Dictionary<string, CloudReplicaItem> items = new(PortableManagedFileName.Comparer);
+		Dictionary<string, CloudReplicaItem> items = [with(PortableManagedFileName.Comparer)];
 		foreach (CloudReplicaItem item in listing.Items)
 		{
 			string name = item.Name.Normalize(NormalizationForm.FormC);

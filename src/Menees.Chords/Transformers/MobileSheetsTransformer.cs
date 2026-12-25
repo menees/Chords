@@ -35,7 +35,7 @@ public sealed class MobileSheetsTransformer : ChordProTransformer
 	protected override IReadOnlyList<Entry> TransformEntries(IReadOnlyList<Entry> input)
 	{
 		IReadOnlyList<Entry> chordPro = base.TransformEntries(input);
-		List<Entry> result = new(chordPro.Count);
+		List<Entry> result = [with(chordPro.Count)];
 
 		foreach (Entry entry in chordPro)
 		{
@@ -44,10 +44,15 @@ public sealed class MobileSheetsTransformer : ChordProTransformer
 				// MobileSheets pre-v3.9.0 tried to render chord grid lines with chords on a line above the separators,
 				// so we'll convert all the separators to ChordPro annotations to get them on the same (upper) line.
 				// In v3.9.0, MobileSheets chord grid support auto-sizes to the page width, which is still undesirable.
-				List<TextSegment> brackted = [.. grid.Segments
-					.Select(s => s is ChordSegment c ? new ChordSegment(c.Chord, $"[{c.Text}]")
-						: s is WhiteSpaceSegment ws ? s
-						: new TextSegment($"[*{s.Text}]"))];
+				List<TextSegment> brackted =
+				[
+					.. grid.Segments
+						.Select(s => s is ChordSegment c
+							? new ChordSegment(c.Chord, $"[{c.Text}]")
+							: s is WhiteSpaceSegment
+								? s
+								: new TextSegment($"[*{s.Text}]")),
+				];
 				result.Add(new ChordLine(brackted));
 			}
 			else if (entry is not ChordProDirectiveLine directive)
@@ -91,7 +96,8 @@ public sealed class MobileSheetsTransformer : ChordProTransformer
 			directive.Name[0..^suffixLength] + (suffixLength == 1 ? "v" : ChordProEnvironment.VerseName));
 
 		string? argument = directive.Name.StartsWith("s", Comparison) && string.IsNullOrEmpty(directive.Argument)
-			? defaultArgument : directive.Argument;
+			? defaultArgument
+			: directive.Argument;
 		ChordProDirectiveLine result = ChordProDirectiveLine.Create(newName, argument);
 		return result;
 	}

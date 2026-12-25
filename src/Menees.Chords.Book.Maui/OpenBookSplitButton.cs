@@ -26,10 +26,16 @@ public sealed partial class OpenBookSplitButton : FluentIconSplitButton
 
 	private void UpdateMenu()
 	{
-		FluentMenuItem[] items = this.RecentBooks.Count == 0
-			? [new("No recent books", () => { }, IsEnabled: false)]
-			: [.. this.RecentBooks.Select(book => new FluentMenuItem(
-				book.Name, () => this.RecentBookSelected?.Invoke(this, book), book.Path))];
+		FluentMenuItem[] items = [new("No recent books", () => { }, IsEnabled: false)];
+		if (this.RecentBooks.Count > 0)
+		{
+			items =
+			[
+				.. this.RecentBooks.Select(book => new FluentMenuItem(
+					book.Name, () => this.RecentBookSelected?.Invoke(this, book), book.Path)),
+			];
+		}
+
 		this.MenuItems = items;
 	}
 }

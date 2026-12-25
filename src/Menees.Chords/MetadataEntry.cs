@@ -23,8 +23,9 @@ public sealed class MetadataEntry : Entry
 	#region Private Data Members
 
 	// This list is from https://www.chordpro.org/chordpro/chordpro-directives/#meta-data-directives.
-	private static readonly HashSet<string> AllowedNames = new(ChordParser.Comparer)
-	{
+	private static readonly HashSet<string> AllowedNames =
+	[
+		with(ChordParser.Comparer),
 		"album",
 		"artist",
 		"capo",
@@ -44,7 +45,7 @@ public sealed class MetadataEntry : Entry
 		"time",
 		"title",
 		"year",
-	};
+	];
 
 	private static readonly Dictionary<string, string> TranslatedNames = new(ChordParser.Comparer)
 	{

@@ -25,10 +25,7 @@ public sealed class ReorderStorageTests
 	[TestMethod]
 	public async Task LargeBookMetadataOperationsNeverOpenAssets()
 	{
-		const int SongCount = 531;
-		const int ListCount = 28;
-		const int EntryCount = 43;
-		const int Repetitions = 20;
+		const int SongCount = 531, ListCount = 28, EntryCount = 43, Repetitions = 20;
 		string root = Path.Combine(Path.GetTempPath(), nameof(ReorderStorageTests), Guid.NewGuid().ToString("N"));
 		Directory.CreateDirectory(root);
 		try
@@ -70,10 +67,13 @@ public sealed class ReorderStorageTests
 						Id = Guid.NewGuid(),
 						Name = $"List {index}",
 						Revision = RevisionStamp.Initial(device),
-						Entries = [.. Enumerable.Range(0, EntryCount).Select(position => new SetlistEntry
-						{
-							Id = Guid.NewGuid(), SongId = database.Songs[position].Id,
-						})],
+						Entries =
+						[
+							.. Enumerable.Range(0, EntryCount).Select(position => new SetlistEntry
+							{
+								Id = Guid.NewGuid(), SongId = database.Songs[position].Id,
+							}),
+						],
 					});
 				}
 

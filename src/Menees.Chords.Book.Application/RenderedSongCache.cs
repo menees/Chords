@@ -4,7 +4,7 @@ internal sealed class RenderedSongCache
 {
 	private const int MaximumEntries = 8;
 	private const int MaximumCharacters = 2_000_000;
-	private readonly Dictionary<string, LinkedListNode<(string Key, RenderedSong Song)>> entries = new(StringComparer.Ordinal);
+	private readonly Dictionary<string, LinkedListNode<(string Key, RenderedSong Song)>> entries = [with(StringComparer.Ordinal)];
 	private readonly LinkedList<(string Key, RenderedSong Song)> recency = new();
 	private int characters;
 

@@ -47,12 +47,15 @@ public sealed partial class BookReconciliationPage : ContentPage
 
 	private void ShowPreview()
 	{
-		this.rows = [.. this.preview.Changes.Select(change => new ReconciliationRow
-		{
-			Title = change.CurrentName.Replace($" [{change.FileId:D}]", string.Empty, StringComparison.OrdinalIgnoreCase),
-			Description = (change.ContentChanged ? "Source content changed. " : string.Empty)
-				+ (change.PreviousName != change.CurrentName ? "Renamed from " + change.PreviousName : string.Empty),
-		})];
+		this.rows =
+		[
+			.. this.preview.Changes.Select(change => new ReconciliationRow
+			{
+				Title = change.CurrentName.Replace($" [{change.FileId:D}]", string.Empty, StringComparison.OrdinalIgnoreCase),
+				Description = (change.ContentChanged ? "Source content changed. " : string.Empty)
+					+ (change.PreviousName != change.CurrentName ? "Renamed from " + change.PreviousName : string.Empty),
+			}),
+		];
 		this.rows.AddRange(this.preview.Conflicts.Select(conflict => new ReconciliationRow
 		{
 			Title = conflict.SongTitle + " — " + conflict.Field,

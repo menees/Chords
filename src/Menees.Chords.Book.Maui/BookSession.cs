@@ -40,6 +40,7 @@ public sealed partial class BookSession : IDisposable
 	public BookSession(BookApplicationSession application, Guid? deviceId = null)
 	{
 		this.application = application;
+		this.historyJson.Converters.Add(new OffsetDateTimeJsonConverter(() => this.historyNeedsUpgrade = true));
 		this.DeviceId = deviceId ?? GetOrCreateDeviceId();
 		this.deviceSettings = LoadDeviceSettings(this.DeviceSettingsKey);
 		this.EnabledNotations = this.LoadEnabledNotations();
@@ -187,33 +188,44 @@ public sealed partial class BookSession : IDisposable
 
 	public IReadOnlyList<SongRow> SearchSongs(string? query, bool includeArchived, CustomTabCatalogItem? savedTab = null)
 	{
-		IReadOnlyList<SongCatalogItem> matches = savedTab is null ? this.application.Search(query, includeArchived)
+		IReadOnlyList<SongCatalogItem> matches = savedTab is null
+			? this.application.Search(query, includeArchived)
 			: this.application.SearchSavedTab(savedTab, query, includeArchived);
 		return (SongRow[])[.. matches.Select(song => this.songRows.GetValue(song, static item => new(item)))];
 	}
 
 	public IReadOnlyList<SetlistRow> GetSetlists(bool includeArchived = false)
-		=> (SetlistRow[])[.. this.application.GetSetlists(includeArchived).Select(setlist => new SetlistRow(
-			setlist.Id,
-			setlist.Name,
-			setlist.Date,
-			setlist.Notes,
-			setlist.EntryCount,
-			setlist.KnownDurationCount,
-			setlist.TotalDurationSeconds,
-			setlist.IsArchived))];
+	{
+		SetlistRow[] rows =
+		[
+			.. this.application.GetSetlists(includeArchived).Select(setlist => new SetlistRow(
+				setlist.Id,
+				setlist.Name,
+				setlist.Date,
+				setlist.Notes,
+				setlist.EntryCount,
+				setlist.KnownDurationCount,
+				setlist.TotalDurationSeconds,
+				setlist.IsArchived)),
+		];
+		return rows;
+	}
 
 	public IReadOnlyList<SetlistEntryRow> GetSetlistEntries(Guid setlistId, bool isEditing = false, SetlistEdit? draft = null)
 	{
 		IReadOnlyList<SetlistEntryCatalogItem> entries = this.application.GetSetlistEntries(setlistId, draft);
-		return (SetlistEntryRow[])[.. entries.Select((entry, index) => new SetlistEntryRow(
-			entry.EntryId,
-			new SongRow(entry.Song),
-			index + 1,
-			isEditing,
-			index > 0,
-			index + 1 < entries.Count,
-			entry.Details))];
+		SetlistEntryRow[] rows =
+		[
+			.. entries.Select((entry, index) => new SetlistEntryRow(
+				entry.EntryId,
+				new SongRow(entry.Song),
+				index + 1,
+				isEditing,
+				index > 0,
+				index + 1 < entries.Count,
+				entry.Details)),
+		];
+		return rows;
 	}
 
 	public Task<Guid> CreateSetlistAsync(string name, CancellationToken cancellationToken = default)
@@ -329,7 +341,8 @@ public sealed partial class BookSession : IDisposable
 		(FileSystemBookStore currentStore, BookLocation currentLocation) = this.GetActiveBook();
 		string directory = currentStore.GetDirectory(currentLocation);
 		string? expectedJson = replaceEmptyBook
-			? await currentStore.ReadDatabaseJsonAsync(currentLocation, cancellationToken).ConfigureAwait(false) : null;
+			? await currentStore.ReadDatabaseJsonAsync(currentLocation, cancellationToken).ConfigureAwait(false)
+			: null;
 		FileSystemBookStore nextStore = new(root);
 		BookLocation nextLocation;
 		try

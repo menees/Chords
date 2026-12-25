@@ -26,10 +26,11 @@ public sealed partial class BookApplicationSession
 
 	#region Private Data
 
-	private static readonly HashSet<string> AdditionalCatalogFields = new(StringComparer.OrdinalIgnoreCase)
-	{
+	private static readonly HashSet<string> AdditionalCatalogFields =
+	[
+		with(StringComparer.OrdinalIgnoreCase),
 		"subtitle", "st", "album", "time", "year", "duration", "composer", "lyricist", "copyright", "genre", "sorttitle", "sortartist",
-	};
+	];
 
 	private readonly SemaphoreSlim mutationLock = new(1, 1);
 	private readonly RenderedSongCache renderedSongs = new();
@@ -154,8 +155,10 @@ public sealed partial class BookApplicationSession
 
 		BookSearchQuery.Expression? saved = cached.Expression;
 		BookSearchQuery.Expression? current = !tab.UseLegacySearchSyntax && query == tab.Search
-			? null : ParseSearch(query, useLegacySyntax: false);
-		BookSearchQuery.Expression? combined = saved is null ? current
+			? null
+			: ParseSearch(query, useLegacySyntax: false);
+		BookSearchQuery.Expression? combined = saved is null
+			? current
 			: current is null ? saved : new BookSearchQuery.Group([saved, current], Any: false);
 		return this.SearchCatalog(combined, includeArchived);
 	}
@@ -591,7 +594,8 @@ public sealed partial class BookApplicationSession
 		Guid? instrumentId = singleChart ? null : instrumentOverride ?? entry?.InstrumentProfileId ?? instruments.ResolveInstrument(songId, activeInstrumentId);
 		InstrumentProfile? instrument = instrumentId is Guid profileId ? database.InstrumentProfiles.Single(item => item.Id == profileId) : null;
 		SongInstrumentOptions setting = instrument is not null
-			? instruments.GetEffectiveOptions(song, instrument) : new(
+			? instruments.GetEffectiveOptions(song, instrument)
+			: new(
 				song.Performance.TransposeSemitones,
 				preset == PerformancePreset.Song ? song.Performance.CapoFret : 0,
 				Spelling: InstrumentSettingsService.ParseSpelling(song.Performance.ChordSpellingPreference));
@@ -638,9 +642,13 @@ public sealed partial class BookApplicationSession
 				Key? declaredKey = Key.TryParse(keyOverride, out Key? catalogKey) ? catalogKey : Key.Find(document, DetectKey.MetadataOnly);
 				Key? key = declaredKey ?? Key.Find(document, DetectKey.FirstChord);
 				int soundingTranspose = baseTranspose + transposeOffset;
-				int chartKeyTranspose = declaredKey is null ? transpose : useShapeKey || concertPitch
-					? transpose - (sourceOffset ?? PerformanceTranspose.GetSourceSoundingOffset(document, catalogCapo, sourceCapoBehavior)) : soundingTranspose;
-				int labelKeyTranspose = declaredKey is null ? transpose + (singleChart ? capoFret ?? 0 : 0)
+				int chartKeyTranspose = declaredKey is null
+					? transpose
+					: useShapeKey || concertPitch
+						? transpose - (sourceOffset ?? PerformanceTranspose.GetSourceSoundingOffset(document, catalogCapo, sourceCapoBehavior))
+						: soundingTranspose;
+				int labelKeyTranspose = declaredKey is null
+					? transpose + (singleChart ? capoFret ?? 0 : 0)
 					: concertPitch ? chartKeyTranspose : soundingTranspose;
 				string? baseKey = null;
 				if (key is not null)
@@ -844,7 +852,7 @@ public sealed partial class BookApplicationSession
 		}
 
 		List<(string Name, string Value)> displayMetadata = [];
-		HashSet<string> metadataNames = new(StringComparer.OrdinalIgnoreCase);
+		HashSet<string> metadataNames = [with(StringComparer.OrdinalIgnoreCase)];
 		foreach ((string name, IReadOnlyList<string> metadata) in SongMetadata.Enumerate(song))
 		{
 			metadataNames.Add(name);
@@ -864,7 +872,7 @@ public sealed partial class BookApplicationSession
 							text = FormatCatalogDuration(seconds);
 						}
 
-						(columns ??= new(StringComparer.OrdinalIgnoreCase))[name] = text;
+						(columns ??= [with(StringComparer.OrdinalIgnoreCase)])[name] = text;
 					}
 				}
 			}
@@ -880,7 +888,7 @@ public sealed partial class BookApplicationSession
 			displayMetadata.Add((
 				"duration",
 				TimeSpan.FromSeconds(durationSeconds).ToString(@"m\:ss", CultureInfo.InvariantCulture)));
-			(columns ??= new(StringComparer.OrdinalIgnoreCase)).Add("duration", FormatCatalogDuration(durationSeconds));
+			(columns ??= [with(StringComparer.OrdinalIgnoreCase)]).Add("duration", FormatCatalogDuration(durationSeconds));
 		}
 
 		string[] displayNames = [.. displayMetadata.Select(metadata => metadata.Name)];
@@ -1070,7 +1078,8 @@ public sealed partial class BookApplicationSession
 			Capo = string.Join(", ", GetCatalogColumnValues(song, "capo")),
 			Tags = string.Join(", ", song.Tags.Where(tag => !string.IsNullOrWhiteSpace(tag))),
 			Instruments = this.Database!.SchemaVersion == ChordDatabase.CurrentSchemaVersion
-				? DescribeSongPerformance(song.Performance) : this.GetInstrumentColumnText(song.Id),
+				? DescribeSongPerformance(song.Performance)
+				: this.GetInstrumentColumnText(song.Id),
 			AdditionalMetadata = additionalMetadata,
 			Indicators = song.IsArchived ? string.Join(" · ", parts) : sheetIndicators,
 		};

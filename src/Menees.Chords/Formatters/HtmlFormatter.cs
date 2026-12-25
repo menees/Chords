@@ -29,22 +29,25 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 
 	private static readonly Regex LeadingParenthesizedItem = CreateLeadingParenthesizedItem();
 
-	private static readonly HashSet<string> RehearsalIdentifiers = new(StringComparer.OrdinalIgnoreCase)
-	{
+	private static readonly HashSet<string> RehearsalIdentifiers =
+	[
+		with(StringComparer.OrdinalIgnoreCase),
 		"INTRO", "OUTRO", "TURN", "TUSSENSPEL",
-	};
+	];
 
-	private static readonly HashSet<string> VoidElementNames = new(StringComparer.OrdinalIgnoreCase)
-	{
+	private static readonly HashSet<string> VoidElementNames =
+	[
+		with(StringComparer.OrdinalIgnoreCase),
 		"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
-	};
+	];
 
-	private static readonly HashSet<string> ChordDiagramKeywords = new(ChordParser.Comparer)
-	{
+	private static readonly HashSet<string> ChordDiagramKeywords =
+	[
+		with(ChordParser.Comparer),
 		"base-fret", "base_fret", "copy", "copyall", "diagram", "display", "fingers", "format", "frets", "keys",
-	};
+	];
 
-	private readonly Dictionary<string, ChordDiagram> chordDiagrams = new(ChordParser.Comparer);
+	private readonly Dictionary<string, ChordDiagram> chordDiagrams = [with(ChordParser.Comparer)];
 	private readonly HtmlFormatterOptions? options;
 	private readonly ChordNotationOptions? chordNotation;
 	private readonly Stack<TransposeSetting> transposeSettings = new();
@@ -898,10 +901,7 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 	{
 		IReadOnlyList<int?> frets = diagram.Frets!;
 		const int FretCount = 5;
-		const double Left = 10;
-		const double StringSpacing = 8;
-		const double Top = 12;
-		const double FretHeight = 10;
+		const double Left = 10, StringSpacing = 8, Top = 12, FretHeight = 10;
 		const double SidePadding = 20;
 		double right = Left + ((frets.Count - 1) * StringSpacing);
 		double bottom = Top + (FretCount * FretHeight);
@@ -944,15 +944,18 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 		IReadOnlyList<IGrouping<int, int>> barres = [];
 		if (diagram.Fingers is not null)
 		{
-			barres = [.. Enumerable.Range(
-				0,
-				Math.Min(frets.Count, diagram.Fingers.Count))
-				.Where(index => diagram.Fingers[index] == 1
-					&& frets[index] is int position
-					&& position <= FretCount
-					&& (position > 0 || diagram.BaseFret > 1))
-				.GroupBy(index => frets[index]!.Value)
-				.Where(group => group.Count() > 1)];
+			barres =
+			[
+				.. Enumerable.Range(
+					0,
+					Math.Min(frets.Count, diagram.Fingers.Count))
+					.Where(index => diagram.Fingers[index] == 1
+						&& frets[index] is int position
+						&& position <= FretCount
+						&& (position > 0 || diagram.BaseFret > 1))
+					.GroupBy(index => frets[index]!.Value)
+					.Where(group => group.Count() > 1),
+			];
 			foreach (IGrouping<int, int> barre in barres)
 			{
 				double y = barre.Key == 0 ? Top : Top + ((barre.Key - 0.5) * FretHeight);
@@ -1021,8 +1024,11 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 		HashSet<int> selected = [.. keys.Select(key => rootPitch + key)];
 		int firstPitch = selected.Count > 0 ? GetKeyboardBlockStart(selected.Min()) : 0;
 		int lastPitch = selected.Count > 0 ? GetKeyboardBlockEnd(selected.Max()) : 11;
-		int[] renderedWhiteNotes = [.. Enumerable.Range(firstPitch, (lastPitch - firstPitch) + 1)
-			.Where(pitch => whiteNotes.Contains(MusicTheory.NormalizePitch(pitch)))];
+		int[] renderedWhiteNotes =
+		[
+			.. Enumerable.Range(firstPitch, (lastPitch - firstPitch) + 1)
+				.Where(pitch => whiteNotes.Contains(MusicTheory.NormalizePitch(pitch))),
+		];
 		const double WhiteWidth = 11;
 		const double HorizontalPadding = 7;
 		double width = (2 * HorizontalPadding) + (renderedWhiteNotes.Length * WhiteWidth);
@@ -1157,9 +1163,12 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 					}
 					else if (token.Equals("keys", ChordParser.Comparison))
 					{
-						diagram.Keys = [.. ParsePositions(tokens, ref index)
-							.Where(value => value is not null)
-							.Select(value => value!.Value)];
+						diagram.Keys =
+						[
+							.. ParsePositions(tokens, ref index)
+								.Where(value => value is not null)
+								.Select(value => value!.Value),
+						];
 					}
 					else if (token.Equals("diagram", ChordParser.Comparison) && (index + 1) < tokens.Count)
 					{
@@ -1464,9 +1473,11 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 
 	private Chord Transpose(Chord chord)
 	{
-		Chord result = this.transposeSettings.Count == 0 ? chord : chord.Transpose(
-			this.transposeSettings.Peek().HalfSteps,
-			this.transposeSettings.Peek().AccidentalPreference);
+		Chord result = this.transposeSettings.Count == 0
+			? chord
+			: chord.Transpose(
+				this.transposeSettings.Peek().HalfSteps,
+				this.transposeSettings.Peek().AccidentalPreference);
 		return result;
 	}
 
@@ -1635,8 +1646,11 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 			}
 			else if (this.Frets is not null)
 			{
-				IReadOnlyList<int?> absoluteFrets = [.. this.Frets.Select(
-					fret => fret > 0 ? fret + (this.BaseFret - 1) : fret)];
+				IReadOnlyList<int?> absoluteFrets =
+				[
+					.. this.Frets.Select(
+						fret => fret > 0 ? fret + (this.BaseFret - 1) : fret),
+				];
 				result = ChordDefinition.Format(this.DisplayName, absoluteFrets, this.Fingers);
 			}
 

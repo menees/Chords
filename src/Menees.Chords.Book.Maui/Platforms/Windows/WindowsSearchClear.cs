@@ -28,7 +28,8 @@ internal static class WindowsSearchClear
 					box.ApplyTemplate();
 					TextBox? input = FindControl<TextBox>(box);
 					input?.ApplyTemplate();
-					Microsoft.UI.Xaml.Controls.Button? next = input is null ? null
+					Microsoft.UI.Xaml.Controls.Button? next = input is null
+						? null
 						: FindControl<Microsoft.UI.Xaml.Controls.Button>(input, "DeleteButton");
 					if (!ReferenceEquals(clearButton, next))
 					{

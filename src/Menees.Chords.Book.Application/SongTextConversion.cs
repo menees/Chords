@@ -32,7 +32,8 @@ public static class SongTextConversion
 			Document document = Document.Parse(source);
 			cancellationToken.ThrowIfCancellationRequested();
 			DocumentTransformer transformer = target == SourceFormat.ChordPro
-				? new ChordProTransformer(document, preferLongNames) : new ChordOverLyricTransformer(document);
+				? new ChordProTransformer(document, preferLongNames)
+				: new ChordOverLyricTransformer(document);
 			result = new TextFormatter(transformer.Transform().Document).ToString();
 			cancellationToken.ThrowIfCancellationRequested();
 		}

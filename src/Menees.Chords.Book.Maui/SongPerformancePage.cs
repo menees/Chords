@@ -120,7 +120,8 @@ internal sealed partial class SongPerformancePage : ContentPage
 		WrittenToSoundingSemitones = this.written.SelectedIndex == 1 ? 0 : null,
 	};
 
-	private Task CloseAsync() => this.busy ? Task.CompletedTask
+	private Task CloseAsync() => this.busy
+		? Task.CompletedTask
 		: ScreenNavigation.LeaveEditorAsync(this, this.original != this.GetDraft(), this.SaveAsync, () => this.LeaveAsync(false));
 
 	private async Task SaveAsync()

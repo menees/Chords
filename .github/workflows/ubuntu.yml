@@ -21,7 +21,7 @@ jobs:
       uses: actions/setup-dotnet@v3
       with:
         # DOTNET_VERSION: Use .NET SDK for Blazor app
-        dotnet-version: 10.0.x
+        dotnet-version: 11.0.x
 
     - name: Restore dependencies
       run: dotnet restore

@@ -61,7 +61,7 @@ public sealed class Cleaner
 		bool result = true;
 
 		int numLines = lines.Count;
-		List<string> scrubbed = new((numLines / 2) + 1);
+		List<string> scrubbed = [with((numLines / 2) + 1)];
 		for (int index = 0; index < numLines; index++)
 		{
 			string line = lines[index];
@@ -88,7 +88,7 @@ public sealed class Cleaner
 	private static void RemoveConsecutiveBlankLines(List<string> lines)
 	{
 		bool wasPreviousLineBlank = false;
-		List<string> scrubbed = new(lines.Count);
+		List<string> scrubbed = [with(lines.Count)];
 		foreach (string line in lines)
 		{
 			if (!string.IsNullOrEmpty(line))
@@ -217,7 +217,7 @@ public sealed class Cleaner
 		NormalizeSections(lines);
 		RemoveLeadingAndTrailingBlankLines(lines);
 
-		HashSet<string> badTrailingLines = new(ChordParser.Comparer) { "X", "Set8" };
+		HashSet<string> badTrailingLines = [with(ChordParser.Comparer), "X", "Set8"];
 		while (lines.Count > 0 && badTrailingLines.Contains(lines[^1]))
 		{
 			lines.RemoveAt(lines.Count - 1);

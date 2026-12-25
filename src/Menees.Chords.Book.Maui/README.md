@@ -29,7 +29,7 @@ This is the production Windows-first ChordBook application. The delivered Window
 Abandoned `.chordbook-stage-*` transaction folders are removed at startup after a short
 age guard. A successfully migrated legacy book remains in its old location as a backup.
 
-Build from a Windows machine with the .NET 10 MAUI workload installed:
+Build from a Windows machine with the .NET 11 MAUI workload installed:
 
 ```powershell
 dotnet build src/Menees.Chords.Book.Maui/Menees.Chords.Book.Maui.csproj

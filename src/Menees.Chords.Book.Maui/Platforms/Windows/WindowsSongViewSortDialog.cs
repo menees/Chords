@@ -41,7 +41,8 @@ internal static class WindowsSongViewSortDialog
 		AutomationProperties.SetName(field, "Sort songs by");
 		AutomationProperties.SetName(descending, "Descending order");
 		ContentDialogResult choice = await dialog.ShowAsync().AsTask(cancellationToken).ConfigureAwait(true);
-		return choice == ContentDialogResult.Primary ? new SongViewSort((field.SelectedItem as ComboBoxItem)?.Tag as string, descending.IsChecked == true)
+		return choice == ContentDialogResult.Primary
+			? new SongViewSort((field.SelectedItem as ComboBoxItem)?.Tag as string, descending.IsChecked == true)
 			: null;
 	}
 	#endregion

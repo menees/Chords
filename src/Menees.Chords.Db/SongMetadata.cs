@@ -11,8 +11,11 @@ public static class SongMetadata
 	public static IReadOnlyList<string> GetValues(Song song, string name)
 	{
 		ArgumentNullException.ThrowIfNull(song);
-		IReadOnlyList<string> result = song.MetadataOverrides.TryGetValue(name, out List<string>? values) ? values
-			: song.SourceMetadata.TryGetValue(name, out List<SourceMetadataValue>? source) ? [.. source.Select(value => value.Value)] : [];
+		IReadOnlyList<string> result = song.MetadataOverrides.TryGetValue(name, out List<string>? values)
+			? values
+			: song.SourceMetadata.TryGetValue(name, out List<SourceMetadataValue>? source)
+				? [.. source.Select(value => value.Value)]
+				: [];
 		return FilterValues(name, result);
 	}
 
@@ -23,7 +26,8 @@ public static class SongMetadata
 		foreach ((string name, List<SourceMetadataValue> source) in song.SourceMetadata)
 		{
 			IReadOnlyList<string> values = song.MetadataOverrides.TryGetValue(name, out List<string>? overrides)
-				? overrides : [.. source.Select(value => value.Value)];
+				? overrides
+				: [.. source.Select(value => value.Value)];
 			yield return new(name, FilterValues(name, values));
 		}
 
@@ -65,5 +69,6 @@ public static class SongMetadata
 
 	private static IReadOnlyList<string> FilterValues(string name, IReadOnlyList<string> values)
 		=> name.Equals("capo", StringComparison.OrdinalIgnoreCase) && values.Any(value => !TryParseCapo(value, out _))
-			? [.. values.Where(value => TryParseCapo(value, out _))] : values;
+			? [.. values.Where(value => TryParseCapo(value, out _))]
+			: values;
 }

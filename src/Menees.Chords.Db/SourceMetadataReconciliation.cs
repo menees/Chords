@@ -41,8 +41,11 @@ public static class SourceMetadataReconciliation
 		}
 
 		IReadOnlyList<string> durations = SongMetadata.GetValues(song, "duration");
-		int[] parsed = [.. durations.Select(value => SongMetadata.TryParseDuration(value, out int seconds) ? (int?)seconds : null)
-			.Where(value => value.HasValue).Select(value => value!.Value).Distinct()];
+		int[] parsed =
+		[
+			.. durations.Select(value => SongMetadata.TryParseDuration(value, out int seconds) ? (int?)seconds : null)
+				.Where(value => value.HasValue).Select(value => value!.Value).Distinct(),
+		];
 		if (durations.Count > 0)
 		{
 			song.DurationSeconds = parsed.Length == 1 && durations.All(value => SongMetadata.TryParseDuration(value, out _)) ? parsed[0] : null;

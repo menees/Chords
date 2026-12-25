@@ -9,7 +9,7 @@ public sealed class BookBackupManifest
 	public int FormatVersion { get; set; } = 1;
 
 	/// <summary>Gets or sets payload paths and lowercase SHA-256 hashes.</summary>
-	public SortedDictionary<string, string> Entries { get; set; } = new(StringComparer.Ordinal);
+	public SortedDictionary<string, string> Entries { get; set; } = [with(StringComparer.Ordinal)];
 
 	#endregion
 }

@@ -12,10 +12,11 @@ public sealed partial class CssColor : IEquatable<CssColor>, IParsable<CssColor>
 {
 	#region Private Data Members
 
-	private static readonly HashSet<string> Functions = new(StringComparer.OrdinalIgnoreCase)
-	{
+	private static readonly HashSet<string> Functions =
+	[
+		with(StringComparer.OrdinalIgnoreCase),
 		"color", "color-mix", "hsl", "hsla", "hwb", "lab", "lch", "light-dark", "oklab", "oklch", "rgb", "rgba", "var",
-	};
+	];
 
 	private static readonly Regex HexPattern = CreateHexPattern();
 
@@ -65,10 +66,10 @@ public sealed partial class CssColor : IEquatable<CssColor>, IParsable<CssColor>
 		=> TryParse(value, out CssColor? result) ? result! : throw new FormatException($"'{value}' is not a supported CSS color.");
 
 	/// <inheritdoc/>
-	public static CssColor Parse(string value, IFormatProvider? provider) => Parse(value);
+	public static CssColor Parse(string s, IFormatProvider? provider) => Parse(s);
 
 	/// <inheritdoc/>
-	public static CssColor Parse(ReadOnlySpan<char> value, IFormatProvider? provider) => Parse(value.ToString());
+	public static CssColor Parse(ReadOnlySpan<char> s, IFormatProvider? provider) => Parse(s.ToString());
 
 	/// <inheritdoc/>
 	public static CssColor Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider? provider)
@@ -103,21 +104,21 @@ public sealed partial class CssColor : IEquatable<CssColor>, IParsable<CssColor>
 
 	/// <inheritdoc/>
 	public static bool TryParse(
-		string? value,
+		string? s,
 		IFormatProvider? provider,
 		[System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out CssColor result)
 	{
-		bool success = TryParse(value, out CssColor? parsed);
+		bool success = TryParse(s, out CssColor? parsed);
 		result = parsed!;
 		return success;
 	}
 
 	/// <inheritdoc/>
 	public static bool TryParse(
-		ReadOnlySpan<char> value,
+		ReadOnlySpan<char> s,
 		IFormatProvider? provider,
 		[System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out CssColor result)
-		=> TryParse(value.ToString(), provider, out result);
+		=> TryParse(s.ToString(), provider, out result);
 
 	/// <inheritdoc/>
 	public static bool TryParse(

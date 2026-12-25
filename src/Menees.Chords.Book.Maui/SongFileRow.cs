@@ -24,18 +24,20 @@ public sealed class SongFileRow
 
 	public string Details => string.Join(" · ", new[]
 	{
-		this.file.MediaKind == MediaKind.Pdf ? "PDF" : this.file.SourceFormat switch
-		{
-			SourceFormat.ChordPro => "ChordPro",
-			SourceFormat.ChordOverText => "Chords over text",
-			SourceFormat.Mixed => "Mixed text",
-			SourceFormat.OpenSongXml => "OpenSong (source read-only)",
-			_ => "Text",
-		},
+		this.file.MediaKind == MediaKind.Pdf ? "PDF" : this.TextFormat,
 		this.file.IsDefault ? "Active chart" : string.Empty,
 		this.IsUserArchived ? "Archived" : string.Empty,
 		this.file.IsRecoveryVersion ? "Recovery version" : string.Empty,
 	}.Where(value => value.Length > 0));
 
 	internal string ManagedFileName => this.file.Name;
+
+	private string TextFormat => this.file.SourceFormat switch
+	{
+		SourceFormat.ChordPro => "ChordPro",
+		SourceFormat.ChordOverText => "Chords over text",
+		SourceFormat.Mixed => "Mixed text",
+		SourceFormat.OpenSongXml => "OpenSong (source read-only)",
+		_ => "Text",
+	};
 }

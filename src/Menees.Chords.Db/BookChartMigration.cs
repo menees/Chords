@@ -133,7 +133,7 @@ public static class BookChartMigration
 	{
 		const int GuidSize = 16;
 		string originalTitle = song.Title;
-		HashSet<string> titles = new(StringComparer.OrdinalIgnoreCase);
+		HashSet<string> titles = [with(StringComparer.OrdinalIgnoreCase)];
 		foreach (SongFile file in files.OrderByDescending(file => file == primary))
 		{
 			using Stream source = await store.OpenManagedAssetAsync(location, file.Id, cancellationToken).ConfigureAwait(false);

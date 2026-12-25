@@ -16,7 +16,7 @@ internal sealed class SourceMetadataJsonConverter : JsonConverter<SortedDictiona
 		ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
 	{
 		Require(reader.TokenType == JsonTokenType.StartObject);
-		SortedDictionary<string, List<SourceMetadataValue>> result = new(StringComparer.Ordinal);
+		SortedDictionary<string, List<SourceMetadataValue>> result = [with(StringComparer.Ordinal)];
 		while (reader.Read() && reader.TokenType != JsonTokenType.EndObject)
 		{
 			Require(reader.TokenType == JsonTokenType.PropertyName);

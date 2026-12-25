@@ -44,7 +44,7 @@ For the executable/window branding assets after a Windows build:
 
     pwsh -NoProfile -File eng/Export-ChordBookIcons.ps1 -Check
 
-    pwsh -File eng/tests/Test-AppIcons.ps1 -Executable src/Menees.Chords.Book.Maui/bin/Release/net10.0-windows10.0.19041.0/win-x64/Menees.Chords.Book.Maui.exe
+    pwsh -File eng/tests/Test-AppIcons.ps1 -Executable src/Menees.Chords.Book.Maui/bin/Release/net11.0-windows10.0.19041.0/win-x64/Menees.Chords.Book.Maui.exe
 
 This read-only Win32 probe checks all 15 embedded icon images against the deployed
 ICO, then loads each requested size with Windows. It opens no windows or books.

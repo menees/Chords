@@ -120,9 +120,11 @@ internal sealed partial class DisplaySettingsForm : VerticalStackLayout
 		this.font.SelectedItem = patch?.FontFamily?.ToString() ?? Inherit;
 		this.size.Text = patch?.FontSize?.ToString(CultureInfo.CurrentCulture) ?? string.Empty;
 		this.spacing.Text = patch?.LineSpacing?.ToString(CultureInfo.CurrentCulture) ?? string.Empty;
-		this.columns.SelectedIndex = patch?.AutoColumns == true ? automatic
-			: patch?.Columns is int count ? automatic + count
-			: patch?.AutoColumns == false ? automatic + this.fallback.Columns : 0;
+		this.columns.SelectedIndex = patch?.AutoColumns == true
+			? automatic
+			: patch?.Columns is int count
+				? automatic + count
+				: patch?.AutoColumns == false ? automatic + this.fallback.Columns : 0;
 		this.diagrams.SelectedItem = patch?.ShowChords switch { true => "Show", false => "Hide", _ => Inherit };
 		this.notation.SelectedItem = patch?.NotationSystem is string saved
 			? saved == this.unavailableNotation ? this.unavailableNotationLabel : saved

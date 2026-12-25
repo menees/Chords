@@ -89,7 +89,8 @@ internal sealed class SyncFailureDetails
 						SetlistEntry entry = entries[entryIndex];
 						subject += $" · Entry {entryIndex + 1} · {this.DescribeSong(entry.SongId)}";
 						reference = problem.Path.EndsWith(".instrumentProfileId", StringComparison.Ordinal) && entry.InstrumentProfileId is Guid profileId
-							? this.DescribeInstrument(profileId) : this.DescribePreferredSheet(problem, entry.PreferredSongFileId);
+							? this.DescribeInstrument(profileId)
+							: this.DescribePreferredSheet(problem, entry.PreferredSongFileId);
 					}
 
 					break;

@@ -220,6 +220,8 @@
 
 		<Grid x:Name="PerformanceSurface" IsVisible="False" RowDefinitions="Auto,Auto,*" BackgroundColor="Black">
 			<local:ScreenHeader x:Name="PerformanceHeader" Padding="8" BackRequested="HandleBackClicked" BackgroundColor="{DynamicResource AppSurface}">
+				<local:FluentIconButton x:Name="CopyTitleAndArtistButton" FlexLayout.Shrink="0" Icon="Copy"
+					Description="Copy Title and Artist" Clicked="HandleCopyTitleAndArtistClicked" />
 				<Label
 					x:Name="PerformanceTitle" FlexLayout.Grow="1" FlexLayout.Basis="160"
 					FontSize="18"

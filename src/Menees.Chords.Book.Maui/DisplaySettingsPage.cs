@@ -46,7 +46,8 @@ public sealed partial class DisplaySettingsPage : ContentPage
 		DisplayOverride? localPatch = session.GetDeviceDisplayOverride(songId);
 		this.deviceDefaults = songId.HasValue ? session.GetDeviceDisplayOverride(null) : null;
 		DisplayOverride? portablePatch = songId is Guid id
-			? database.Songs.Single(song => song.Id == id).DisplayOverride : FromProfile(this.bookDefaults);
+			? database.Songs.Single(song => song.Id == id).DisplayOverride
+			: FromProfile(this.bookDefaults);
 		DisplayProfile inheritance = DisplaySettingsResolver.Resolve(this.bookDefaults, this.deviceDefaults);
 		string[] available = session.GetAvailableNotations();
 		this.portable = new(portablePatch, inheritance, sparse: songId.HasValue, available);

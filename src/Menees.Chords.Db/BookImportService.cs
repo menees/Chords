@@ -89,10 +89,19 @@ public static class BookImportService
 		{
 			song.Title = catalogTitle.Trim();
 			song.Artists = catalogArtists.Length == 0 ? [.. analysis.Artists] : [.. catalogArtists];
-			song.Tags = catalogTags.Length == 0
-				? [.. analysis.GetValues("tag").Concat(analysis.GetValues("tags"))
-					.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value.Trim()).Distinct(StringComparer.OrdinalIgnoreCase)]
-				: [.. catalogTags];
+			if (catalogTags.Length == 0)
+			{
+				song.Tags =
+				[
+					.. analysis.GetValues("tag").Concat(analysis.GetValues("tags"))
+						.Where(value => !string.IsNullOrWhiteSpace(value)).Select(value => value.Trim()).Distinct(StringComparer.OrdinalIgnoreCase),
+				];
+			}
+			else
+			{
+				song.Tags = [.. catalogTags];
+			}
+
 			if (metadata is not null)
 			{
 				foreach ((string name, IReadOnlyList<string> values) in metadata)
@@ -268,7 +277,8 @@ public static class BookImportService
 				}
 
 				target = candidate.IsIncoming
-					? targets.GetValueOrDefault(candidate.SongId) : candidate.SongId;
+					? targets.GetValueOrDefault(candidate.SongId)
+					: candidate.SongId;
 				if (target == Guid.Empty)
 				{
 					throw new InvalidOperationException("The earlier incoming target is skipped. Import that song or choose another target.");
@@ -286,7 +296,8 @@ public static class BookImportService
 				choice.Action == BookImportAction.ImportNewSong));
 		}
 
-		return imports.Count == 0 ? SkipReviewAsync(store, location, review.ExpectedCatalog, cancellationToken)
+		return imports.Count == 0
+			? SkipReviewAsync(store, location, review.ExpectedCatalog, cancellationToken)
 			: ImportAsync(store, location, imports, deviceId, skipDuplicates: true, cancellationToken, expectedCatalog: review.ExpectedCatalog);
 	}
 	#endregion
@@ -577,7 +588,8 @@ public static class BookImportService
 				ArrayPool<byte>.Shared.Return(buffer);
 			}
 
-			SongFileAnalysis analysis = pdf ? SongFileAnalyzer.Analyze(prefix.AsMemory(0, prefixLength), sourceName)
+			SongFileAnalysis analysis = pdf
+				? SongFileAnalyzer.Analyze(prefix.AsMemory(0, prefixLength), sourceName)
 				: SongFileAnalyzer.Analyze(((MemoryStream)content).GetBuffer().AsMemory(0, checked((int)content.Length)), sourceName);
 			content.Position = 0;
 			return new PendingImport(sourceName, content, Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant(), analysis);

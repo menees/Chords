@@ -18,7 +18,7 @@ public sealed class MetronomeRenderer
 	private const double AccentPitch = 1.25;
 	private static readonly Dictionary<string, float[]> Samples = LoadSamples();
 	private readonly int sampleRate;
-	private readonly Dictionary<string, (float[] Normal, float[] Accent)> sounds = new(StringComparer.Ordinal);
+	private readonly Dictionary<string, (float[] Normal, float[] Accent)> sounds = [with(StringComparer.Ordinal)];
 	private double samplesPerBeat;
 	private double originBeat;
 	private long originSample;
@@ -133,7 +133,7 @@ public sealed class MetronomeRenderer
 
 	private static Dictionary<string, float[]> LoadSamples()
 	{
-		Dictionary<string, float[]> result = new(StringComparer.Ordinal);
+		Dictionary<string, float[]> result = [with(StringComparer.Ordinal)];
 		foreach (string name in new[] { "Kick", "HiHat", "Woodblock", "Cowbell", "Click" })
 		{
 			using Stream stream = typeof(MetronomeRenderer).Assembly.GetManifestResourceStream(

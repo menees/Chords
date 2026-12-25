@@ -60,7 +60,8 @@ internal static class NativeSongBrowserSmoke
 		{
 			await session.OpenAsync(store.GetDirectory(book));
 			Guid groupedTab = await session.SaveCustomTabAsync(new(null, "Christian", "tag:Christian OR title:\"Scroll fixture\"", "title"));
-			MainPage page = new(session, new NoPicker(), metronome);
+			var clipboard = new TestClipboard();
+			MainPage page = new(session, new NoPicker(), metronome, clipboard);
 			NavigationPage.SetHasNavigationBar(page, false);
 			NavigationPage navigation = new(page);
 			NativeKeyboardSmoke.Attach(navigation);
@@ -104,6 +105,7 @@ internal static class NativeSongBrowserSmoke
 				if (grouped)
 				{
 					await VerifyPerformanceToolbarAsync(window, page);
+					await VerifyCopyTitleAndArtistAsync(page, clipboard, "Maybe Synthetic Artist");
 					await VerifyExternalChartLinkAsync(page);
 					await VerifyPerformanceMetronomeAsync(page, metronome);
 				}
@@ -139,6 +141,7 @@ internal static class NativeSongBrowserSmoke
 			var pdf = Rows(page).Single(song => song.Title == "PDF Back fixture");
 			await OpenAsync(page, page.FindByName<MauiCollection>("SongList"), pdf);
 			var browser = (Microsoft.UI.Xaml.Controls.WebView2)page.FindByName<Microsoft.Maui.Controls.WebView>("SongViewer").Handler!.PlatformView!;
+			await VerifyCopyTitleAndArtistAsync(page, clipboard, "PDF Back fixture");
 			var display = page.FindByName<HorizontalStackLayout>("QuickDisplayControls");
 			Check(!display.IsVisible && ((FrameworkElement)display.Handler!.PlatformView!).Visibility == Microsoft.UI.Xaml.Visibility.Collapsed,
 				"PDF display controls remain visible or occupy toolbar space");
@@ -371,6 +374,35 @@ internal static class NativeSongBrowserSmoke
 		viewer.Clear();
 		await WaitForScriptAsync(browser, "location.href === 'about:blank'", "true");
 		Program.Trace("Cold WebView2 chart load waited for initialization, skipped superseded navigation, and cleared on Back");
+	}
+
+	private static async Task VerifyCopyTitleAndArtistAsync(MainPage page, IClipboard clipboard, string expected)
+	{
+		var header = page.FindByName<ScreenHeader>("PerformanceHeader");
+		var copy = page.FindByName<FluentIconButton>("CopyTitleAndArtistButton");
+		Check(header.Actions[0] == copy && copy.Icon == "Copy" && copy.Description == "Copy Title and Artist"
+			&& copy.IsVisible && copy.IsEnabled, "Copy Title and Artist was not the first action after Back");
+		((IButtonController)copy).SendClicked();
+		Check(await clipboard.GetTextAsync() == expected, "Copy Title and Artist did not copy the current song's search text");
+		Program.Trace("Copy Title and Artist copied " + expected);
+	}
+
+	private sealed class TestClipboard : IClipboard
+	{
+		private string? text;
+
+		public event EventHandler<EventArgs>? ClipboardContentChanged;
+
+		public bool HasText => !string.IsNullOrEmpty(this.text);
+
+		public Task<string?> GetTextAsync() => Task.FromResult(this.text);
+
+		public Task SetTextAsync(string? text)
+		{
+			this.text = text;
+			this.ClipboardContentChanged?.Invoke(this, EventArgs.Empty);
+			return Task.CompletedTask;
+		}
 	}
 
 	private static async Task VerifyPerformanceToolbarAsync(Microsoft.Maui.Controls.Window window, MainPage page)
@@ -621,7 +653,7 @@ internal static class NativeSongBrowserSmoke
 			&& ColumnWidth(CatalogColumn.Capo).IsAbsolute && ColumnWidth(CatalogColumn.Tags).IsAbsolute
 			&& ColumnWidth(CatalogColumn.Tags).Value < header.Width / 4,
 			"Wide columns did not fit their content");
-		ListViewItem nativeRow = Descendants(platform).OfType<ListViewItem>()
+		ListViewItem nativeRow = VisibleSongItems(list)
 			.Single(row => row.Content is Microsoft.Maui.Controls.Platform.ItemTemplateContext { Item: SongRow { Title: "Maybe" } });
 		Program.Trace($"Header width {header.Width:F1}, list width {list.Width:F1}, item width {nativeRow.ActualWidth:F1}, item padding {nativeRow.Padding}");
 		foreach ((CatalogColumn field, string value) in new[] { (CatalogColumn.Key, "F♯m"), (CatalogColumn.Tags, "Acoustic") })
@@ -660,7 +692,7 @@ internal static class NativeSongBrowserSmoke
 		await WaitAsync(() => NativeRows(list).Any(row => row.Id == capoSong.Id
 			&& row.Y + row.Height > 0 && row.Y < Scroll(list).ViewportHeight));
 		await CaptureAsync(page, "song-columns-filtered-capo.png");
-		ListViewItem capoRow = Descendants(platform).OfType<ListViewItem>().Single(item =>
+		ListViewItem capoRow = VisibleSongItems(list).Single(item =>
 			item.Content is Microsoft.Maui.Controls.Platform.ItemTemplateContext { Item: SongRow song } && song.Id == capoSong.Id);
 		var capo = Descendants(capoRow).OfType<TextBlock>().Single(cell => cell.Text == "12");
 		var tempo = Descendants(capoRow).OfType<TextBlock>().Single(cell => cell.Text == "108");
@@ -692,7 +724,7 @@ internal static class NativeSongBrowserSmoke
 		{
 			var platform = (FrameworkElement)list.Handler!.PlatformView!;
 			ListViewItem? target = null;
-			await WaitAsync(() => (target = Descendants(platform).OfType<ListViewItem>().FirstOrDefault(item =>
+			await WaitAsync(() => (target = VisibleSongItems(list).FirstOrDefault(item =>
 				item.Content is Microsoft.Maui.Controls.Platform.ItemTemplateContext { Item: SongRow row } && row.Id == Rows(page).Single().Id))
 				is { ActualHeight: > 0 });
 			await NativeKeyboardSmoke.SelectWithModifierAsync(target!, modifier);
@@ -709,7 +741,7 @@ internal static class NativeSongBrowserSmoke
 		await Task.Delay(100);
 		var nativeList = (Microsoft.UI.Xaml.Controls.ListViewBase)list.Handler!.PlatformView!;
 		Check(!nativeList.IsMultiSelectCheckBoxEnabled, "Normal browsing shows selection checkboxes");
-		var candidates = Descendants(nativeList).OfType<ListViewItem>()
+		var candidates = VisibleSongItems(list)
 			.Where(item => item.Content is Microsoft.Maui.Controls.Platform.ItemTemplateContext { Item: SongRow }
 				&& item.ActualHeight > 0).OrderBy(item => item.TransformToVisual(nativeList).TransformPoint(new(0, 0)).Y).Take(3).ToArray();
 		Check(candidates.Length == 3, "Range fixture has fewer than three visible songs");
@@ -794,7 +826,7 @@ internal static class NativeSongBrowserSmoke
 		var native = (ListViewBase)list.Handler!.PlatformView!;
 		foreach (bool delayed in new[] { false, true })
 		{
-			var selected = Descendants(native).OfType<ListViewItem>().Single(item =>
+			var selected = VisibleSongItems(list).Single(item =>
 				item.Content is Microsoft.Maui.Controls.Platform.ItemTemplateContext { Item: SongRow song } && song.Id == songId);
 			selected.Focus(FocusState.Programmatic);
 			selected.IsSelected = true;
@@ -846,13 +878,28 @@ internal static class NativeSongBrowserSmoke
 		list.UpdateSelectedItems([row]);
 		await WaitAsync(() => page.FindByName<MauiGrid>("PerformanceSurface").IsVisible && (bool)Field(page, "viewerReady")!);
 	}
+	// WinUI keeps recycled containers in the visual tree after a list refresh.
+	private static IEnumerable<ListViewItem> VisibleSongItems(MauiCollection list)
+	{
+		ScrollViewer viewport = Scroll(list);
+		return Descendants(viewport).OfType<ListViewItem>().Where(item =>
+		{
+			if (!item.IsLoaded || item.ActualHeight <= 0 || item.Content is not Microsoft.Maui.Controls.Platform.ItemTemplateContext { Item: SongRow })
+			{
+				return false;
+			}
+
+			double top = item.TransformToVisual(viewport).TransformPoint(new(0, 0)).Y;
+			return top < viewport.ViewportHeight && top + item.ActualHeight > 0;
+		});
+	}
+
 	private static (Guid Id, double Y) VisibleAnchor(MauiCollection list)
-		=> NativeRows(list).Where(pair => pair.Y + pair.Height > 0 && pair.Y < Scroll(list).ViewportHeight).OrderBy(pair => pair.Y)
+		=> NativeRows(list).OrderBy(pair => pair.Y)
 			.Select(pair => (pair.Id, pair.Y)).First();
 	private static double AnchorY(MauiCollection list, Guid id) => NativeRows(list).SingleOrDefault(pair => pair.Id == id).Y;
 	private static IEnumerable<(Guid Id, double Y, double Height)> NativeRows(MauiCollection list)
-		=> Descendants((FrameworkElement)list.Handler!.PlatformView!).OfType<ListViewItem>()
-			.Where(item => item.Content is Microsoft.Maui.Controls.Platform.ItemTemplateContext { Item: SongRow })
+		=> VisibleSongItems(list)
 			.Select(item => (((SongRow)((Microsoft.Maui.Controls.Platform.ItemTemplateContext)item.Content).Item).Id,
 				item.TransformToVisual(Scroll(list)).TransformPoint(new(0, 0)).Y, item.ActualHeight));
 	private static async Task ReturnedAsync(MainPage page, MauiCollection list, (Guid Id, double Y) anchor)

@@ -5,16 +5,19 @@ namespace Menees.Chords.Db;
 /// <summary>Indexes catalog and earlier incoming identities without opening unrelated assets.</summary>
 internal sealed class BookImportMatcher
 {
-	private readonly Dictionary<string, List<BookImportCandidate>> hashes = new(StringComparer.OrdinalIgnoreCase);
-	private readonly Dictionary<string, List<BookImportCandidate>> titles = new(StringComparer.Ordinal);
+	private readonly Dictionary<string, List<BookImportCandidate>> hashes = [with(StringComparer.OrdinalIgnoreCase)];
+	private readonly Dictionary<string, List<BookImportCandidate>> titles = [with(StringComparer.Ordinal)];
 
 	public BookImportMatcher(ChordDatabase database)
 	{
 		Dictionary<Guid, Song> songs = database.Songs.ToDictionary(song => song.Id);
 		HashSet<Guid> withSheets = [];
-		HashSet<Guid> defaults = [.. database.SongFiles.Where(file => !file.IsArchived && file.RecoveryVersion is null)
-			.GroupBy(file => file.SongId).Select(group => group.OrderByDescending(file => file.DisplayPriority)
-				.ThenBy(file => file.MediaKind).ThenBy(file => file.Id).First().Id)];
+		HashSet<Guid> defaults =
+		[
+			.. database.SongFiles.Where(file => !file.IsArchived && file.RecoveryVersion is null)
+				.GroupBy(file => file.SongId).Select(group => group.OrderByDescending(file => file.DisplayPriority)
+					.ThenBy(file => file.MediaKind).ThenBy(file => file.Id).First().Id),
+		];
 		foreach (SongFile file in database.SongFiles)
 		{
 			Song song = songs[file.SongId];
@@ -38,8 +41,12 @@ internal sealed class BookImportMatcher
 			.Where(candidate => RelatedArtists(candidate.Artists, analysis.Artists));
 		BookImportCandidate[] matches = [.. content.Concat(versions).DistinctBy(candidate => (candidate.SongId, candidate.SheetId))];
 		BookImportConflict conflict = content.Any(candidate => Normalize(candidate.Title) == Normalize(analysis.Title))
-			? BookImportConflict.ExactDuplicate : content.Count > 0 ? BookImportConflict.IdenticalContent
-			: matches.Length > 0 ? BookImportConflict.PossibleVersion : BookImportConflict.NewSong;
+			? BookImportConflict.ExactDuplicate
+			: content.Count > 0
+				? BookImportConflict.IdenticalContent
+				: matches.Length > 0
+					? BookImportConflict.PossibleVersion
+					: BookImportConflict.NewSong;
 		BookImportItem result = new(id, name, hash, analysis, conflict, Array.AsReadOnly(matches));
 		this.Add(new(id, id, analysis.Title, analysis.Artists, name, false, true, hash));
 		return result;

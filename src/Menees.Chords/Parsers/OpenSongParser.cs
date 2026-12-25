@@ -187,7 +187,7 @@ public static class OpenSongParser
 			if (chordLine?.Segments.Any(IsRepeat) == true)
 			{
 				ChordProLyricLine converted = ChordProLyricLine.Convert(chordLine);
-				List<TextSegment> segments = new(converted.Segments.Count);
+				List<TextSegment> segments = [with(converted.Segments.Count)];
 				foreach (TextSegment segment in converted.Segments)
 				{
 					segments.Add(segment is ChordSegment or ChordAnnotationSegment or WhiteSpaceSegment

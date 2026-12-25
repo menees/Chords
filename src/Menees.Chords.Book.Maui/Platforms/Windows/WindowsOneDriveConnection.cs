@@ -165,7 +165,8 @@ internal sealed partial class WindowsOneDriveConnection : ICloudSyncConnection
 
 	private static string? GetSavedAccount()
 		=> Preferences.Default.Get(ClientPreference, ClientId) == ClientId
-			? Preferences.Default.Get<string?>(AccountPreference, null) : null;
+			? Preferences.Default.Get<string?>(AccountPreference, null)
+			: null;
 
 	private OneDriveHttpTransport CreateTransport(string folderId)
 	{
@@ -174,7 +175,8 @@ internal sealed partial class WindowsOneDriveConnection : ICloudSyncConnection
 	}
 
 	private WindowsOneDriveTokenProvider RequireTokens()
-		=> this.tokens?.AccountId is not null ? this.tokens
+		=> this.tokens?.AccountId is not null
+			? this.tokens
 			: throw new InvalidOperationException("Connect OneDrive before syncing or downloading a book.");
 
 	#endregion

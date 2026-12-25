@@ -17,7 +17,8 @@ public partial class App : global::Microsoft.Maui.Controls.Application
 		this.InitializeComponent();
 		this.mainPage = mainPage;
 		this.UserAppTheme = Enum.TryParse(Preferences.Default.Get("ChordBook.AppTheme", "Unspecified"), out AppTheme saved) && Enum.IsDefined(saved)
-			? saved : AppTheme.Unspecified;
+			? saved
+			: AppTheme.Unspecified;
 		this.RequestedThemeChanged += (_, _) => this.ApplyPalette();
 		this.ApplyPalette();
 	}
@@ -99,7 +100,8 @@ public partial class App : global::Microsoft.Maui.Controls.Application
 			if (window.Handler?.PlatformView is Microsoft.UI.Xaml.Window native
 				&& native.Content is Microsoft.UI.Xaml.FrameworkElement root)
 			{
-				root.RequestedTheme = this.UserAppTheme == AppTheme.Unspecified ? Microsoft.UI.Xaml.ElementTheme.Default
+				root.RequestedTheme = this.UserAppTheme == AppTheme.Unspecified
+					? Microsoft.UI.Xaml.ElementTheme.Default
 					: dark ? Microsoft.UI.Xaml.ElementTheme.Dark : Microsoft.UI.Xaml.ElementTheme.Light;
 			}
 		}

@@ -51,7 +51,7 @@ public sealed class ChordOverLyricTransformer : DocumentTransformer
 
 	private static List<Entry> TransformEntries(IReadOnlyList<Entry> input)
 	{
-		List<Entry> output = new(input.Count);
+		List<Entry> output = [with(input.Count)];
 
 		foreach (Entry entry in input)
 		{

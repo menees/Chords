@@ -27,7 +27,7 @@ public static class GroupEntries
 
 		IReadOnlyList<Entry> entries = context.Entries;
 		int entryCount = entries.Count;
-		List<Entry> result = new(entryCount);
+		List<Entry> result = [with(entryCount)];
 
 		for (int index = 0; index < entryCount; index++)
 		{
@@ -59,7 +59,7 @@ public static class GroupEntries
 
 		IReadOnlyList<Entry> entries = context.Entries;
 		int entryCount = entries.Count;
-		List<Entry> result = new(entryCount);
+		List<Entry> result = [with(entryCount)];
 
 		Stack<List<Entry>> sectionStack = new();
 		for (int index = 0; index < entryCount; index++)
@@ -126,7 +126,7 @@ public static class GroupEntries
 		else
 		{
 			int entryCount = entries.Count;
-			List<Entry> grouped = new(entryCount);
+			List<Entry> grouped = [with(entryCount)];
 			result = grouped;
 
 			List<Entry>? section = null;
@@ -195,7 +195,7 @@ public static class GroupEntries
 		else
 		{
 			int entryCount = entries.Count;
-			List<Entry> grouped = new(entryCount);
+			List<Entry> grouped = [with(entryCount)];
 			result = grouped;
 
 			List<Entry>? section = null;

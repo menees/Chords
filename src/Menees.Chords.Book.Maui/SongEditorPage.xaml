@@ -24,7 +24,8 @@
                 <local:FluentIconSplitButton x:Name="convertButton" Icon="BracesVariable" Description="Convert To ChordPro" Clicked="HandleConvertChordPro" />
                 <BoxView WidthRequest="8" HeightRequest="0" Color="Transparent" InputTransparent="True" FlexLayout.Shrink="0" />
                 <local:FluentIconButton x:Name="cleanButton" Icon="Broom" Description="Clean" Clicked="HandleClean" />
-                <local:FluentIconButton x:Name="importMetadataButton" Icon="ArrowUpload" Description="Read Song Details from Text" Clicked="HandleImportMetadata" Margin="8,0,0,0" />
+                <BoxView WidthRequest="8" HeightRequest="0" Color="Transparent" InputTransparent="True" FlexLayout.Shrink="0" />
+                <local:FluentIconButton x:Name="importMetadataButton" Icon="ArrowUpload" Description="Read Song Details from Text" Clicked="HandleImportMetadata" />
                 <local:FluentIconButton x:Name="exportMetadataButton" Icon="ArrowDownload" Description="Write Song Details to Text…" Clicked="HandleExportMetadata" />
                 <local:FluentIconToggle x:Name="showPreview" Icon="ReadingList" Description="Preview current section" CheckedChanged="HandlePreviewChanged" Margin="8,0,0,0" />
                 <local:FluentIconButton x:Name="copyLyricsButton" Icon="Copy" Description="Copy Lyrics" Clicked="HandleCopyLyrics" Margin="8,0,0,0" />

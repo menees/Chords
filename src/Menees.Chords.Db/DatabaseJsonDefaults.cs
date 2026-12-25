@@ -17,8 +17,9 @@ internal static class DatabaseJsonDefaults
 				if (property.Get is not null && property.Set is not null
 					&& !(type.Type == typeof(ChordDatabase) && property.Name == "schemaVersion"))
 				{
-					object? baseline = defaults is not null ? property.Get(defaults)
-						: property.PropertyType.IsValueType ? Activator.CreateInstance(property.PropertyType) : null;
+					object? baseline = defaults is not null
+						? property.Get(defaults)
+						: (property.PropertyType.IsValueType ? Activator.CreateInstance(property.PropertyType) : null);
 					Func<object, object?, bool>? previous = property.ShouldSerialize;
 					property.ShouldSerialize = (owner, value) =>
 						(previous is null || previous(owner, value)) && !Equivalent(value, baseline, type.Options);
@@ -30,7 +31,8 @@ internal static class DatabaseJsonDefaults
 	private static bool Equivalent(object? value, object? baseline, JsonSerializerOptions options)
 	{
 		bool result = value is DateTimeOffset date && baseline is DateTimeOffset baselineDate
-			? date.EqualsExact(baselineDate) : Equals(value, baseline);
+			? date.EqualsExact(baselineDate)
+			: Equals(value, baseline);
 		if (!result && value is not null && baseline is not null && value.GetType() == baseline.GetType())
 		{
 			if (value is ICollection items && baseline is ICollection defaultItems)

@@ -68,7 +68,8 @@ public static class CloudBookPublisher
 			else
 			{
 				await using Stream source = await openSource(file, cancellationToken).ConfigureAwait(false);
-				long length = source.CanSeek ? source.Length - source.Position
+				long length = source.CanSeek
+					? source.Length - source.Position
 					: file.ObservedLength ?? throw new InvalidDataException("The source sheet has no known length for integrity verification.");
 				await using Stream staged = await VerifiedAssetStage.CreateAsync(
 					source, file.ContentHash, length, stagingDirectory, cancellationToken).ConfigureAwait(false);

@@ -40,9 +40,12 @@ internal static class FluentIconSource
 			}
 
 			const int ViewBoxLength = 4;
-			double[] bounds = [.. ((string?)svg.Root?.Attribute("viewBox") ?? "0 0 20 20")
-				.Split([' ', ',', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
-				.Select(value => double.Parse(value, CultureInfo.InvariantCulture))];
+			double[] bounds =
+			[
+				.. ((string?)svg.Root?.Attribute("viewBox") ?? "0 0 20 20")
+					.Split([' ', ',', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+					.Select(value => double.Parse(value, CultureInfo.InvariantCulture)),
+			];
 			if (bounds.Length != ViewBoxLength || bounds.Any(value => !double.IsFinite(value)) || bounds[2] <= 0 || bounds[3] <= 0)
 			{
 				throw new InvalidOperationException($"Icon has an invalid viewBox: {icon}");

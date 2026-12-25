@@ -9,7 +9,7 @@ $contract = [Security.SecurityElement]::Escape((Join-Path $repo 'src/Menees.Chor
 $application = [Security.SecurityElement]::Escape((Join-Path $repo 'src/Menees.Chords.Book.Application/Menees.Chords.Book.Application.csproj'))
 $project = @"
 <Project Sdk="Microsoft.NET.Sdk">
-<PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0-windows10.0.19041.0</TargetFramework><AllowUnsafeBlocks>true</AllowUnsafeBlocks><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+<PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0-windows10.0.19041.0</TargetFramework><AllowUnsafeBlocks>true</AllowUnsafeBlocks><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
 <ItemGroup><ProjectReference Include="$application" /><Compile Include="$engine" /><Compile Include="$contract" /></ItemGroup>
 </Project>
 "@

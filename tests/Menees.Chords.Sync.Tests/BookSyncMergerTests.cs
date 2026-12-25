@@ -281,10 +281,13 @@ public sealed class BookSyncMergerTests
 		ChordDatabase local = CreateBook();
 		Guid profile = Guid.NewGuid();
 		local.InstrumentProfiles.Add(new() { Id = profile, Name = "Bass Guitar" });
-		local.SongInstrumentSettings = [.. local.Songs.Select(song => new SongInstrumentSetting
-		{
-			Id = Guid.NewGuid(), SongId = song.Id, InstrumentProfileId = profile,
-		})];
+		local.SongInstrumentSettings =
+		[
+			.. local.Songs.Select(song => new SongInstrumentSetting
+			{
+				Id = Guid.NewGuid(), SongId = song.Id, InstrumentProfileId = profile,
+			}),
+		];
 		ChordDatabase cloud = Copy(local);
 		BookMergeBase baseline = BookSyncMerger.CreateBase(local);
 		local.SongInstrumentSettings[0].TransposeSemitones = 3;

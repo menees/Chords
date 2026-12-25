@@ -35,7 +35,7 @@ public sealed class ChordProLyricLine : SegmentedEntry
 	{
 		Conditions.RequireNonNull(chords);
 
-		List<TextSegment> segments = new(chords.Segments.Count);
+		List<TextSegment> segments = [with(chords.Segments.Count)];
 
 		foreach (TextSegment segment in chords.Segments)
 		{

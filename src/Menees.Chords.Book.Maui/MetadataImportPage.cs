@@ -115,12 +115,16 @@ public sealed partial class MetadataImportPage : ContentPage
 
 	#region Private Methods
 
-	private List<MetadataDirectiveSelection> GetSelections() => [.. this.rows.Where(row => row.Selected.IsChecked).Select(row =>
-	{
-		int? target = row.Target is Picker picker ? (picker.SelectedIndex < 0 ? null : picker.SelectedIndex)
-			: row.Proposal.Occurrences.Count == 1 ? 0 : null;
-		return new MetadataDirectiveSelection(row.Proposal.Name, target);
-	})];
+	private List<MetadataDirectiveSelection> GetSelections() =>
+	[
+		.. this.rows.Where(row => row.Selected.IsChecked).Select(row =>
+		{
+			int? target = row.Target is Picker picker
+				? (picker.SelectedIndex < 0 ? null : picker.SelectedIndex)
+				: (row.Proposal.Occurrences.Count == 1 ? 0 : null);
+			return new MetadataDirectiveSelection(row.Proposal.Name, target);
+		}),
+	];
 
 	private void UpdatePreview()
 	{

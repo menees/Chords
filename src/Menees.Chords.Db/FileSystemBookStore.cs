@@ -184,7 +184,8 @@ public sealed class FileSystemBookStore : IBookStore, IExternalBookReconciler, I
 			this.assetPaths[location.Token] = index;
 		}
 
-		string path = index.Paths.TryGetValue(songFileId, out string? relativePath) ? GetManagedPath(directory, relativePath)
+		string path = index.Paths.TryGetValue(songFileId, out string? relativePath)
+			? GetManagedPath(directory, relativePath)
 			: throw new KeyNotFoundException("The managed asset does not exist.");
 		Stream result = new FileStream(
 			path,
@@ -226,17 +227,17 @@ public sealed class FileSystemBookStore : IBookStore, IExternalBookReconciler, I
 	}
 
 	/// <inheritdoc />
-	public Task<IStagedBookWrite> StageWriteAsync(BookLocation location, string json, CancellationToken cancellationToken = default)
+	public Task<IStagedBookWrite> StageWriteAsync(BookLocation location, string expectedJson, CancellationToken cancellationToken = default)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
 		string directory = this.GetPath(location);
-		ChordDatabase database = DatabaseJson.Deserialize(json);
+		ChordDatabase database = DatabaseJson.Deserialize(expectedJson);
 		string stageDirectory = Path.Combine(
 			Path.GetDirectoryName(directory)!,
 			$".{Path.GetFileName(directory)}.chordbook-stage-{Guid.NewGuid():N}");
 		Directory.CreateDirectory(stageDirectory);
 		Dictionary<Guid, string> assets = database.SongFiles.ToDictionary(file => file.Id, file => file.RelativePath);
-		return Task.FromResult<IStagedBookWrite>(new StagedWrite(this, location, directory, stageDirectory, json, assets, json));
+		return Task.FromResult<IStagedBookWrite>(new StagedWrite(this, location, directory, stageDirectory, expectedJson, assets, expectedJson));
 	}
 
 	/// <summary>Stages a verified replica into an unchanged empty placeholder, retaining its folder and unrelated files.</summary>
@@ -426,8 +427,11 @@ public sealed class FileSystemBookStore : IBookStore, IExternalBookReconciler, I
 	}
 
 	private static List<SongFile> GetInstalledFiles(ChordDatabase next, Dictionary<Guid, SongFile> previous, Dictionary<Guid, string> writes)
-		=> [.. next.SongFiles.Where(file => writes.ContainsKey(file.Id)
-			|| !previous.TryGetValue(file.Id, out SongFile? old) || !StringComparer.Ordinal.Equals(file.RelativePath, old.RelativePath))];
+		=>
+		[
+			.. next.SongFiles.Where(file => writes.ContainsKey(file.Id)
+				|| !previous.TryGetValue(file.Id, out SongFile? old) || !StringComparer.Ordinal.Equals(file.RelativePath, old.RelativePath)),
+		];
 
 	private static string GetManagedPath(string directory, string relativePath)
 	{
@@ -525,7 +529,8 @@ public sealed class FileSystemBookStore : IBookStore, IExternalBookReconciler, I
 		foreach (SongFile file in installed)
 		{
 			cancellationToken.ThrowIfCancellationRequested();
-			string source = writtenHashes.ContainsKey(file.Id) ? GetManagedPath(stageDirectory, file.RelativePath)
+			string source = writtenHashes.ContainsKey(file.Id)
+				? GetManagedPath(stageDirectory, file.RelativePath)
 				: GetManagedPath(rollback, previousFiles[file.Id].RelativePath);
 			string target = GetManagedPath(directory, file.RelativePath);
 			if (writtenHashes.ContainsKey(file.Id))
@@ -571,9 +576,11 @@ public sealed class FileSystemBookStore : IBookStore, IExternalBookReconciler, I
 				throw new BookStoreValidationException($"Asset {file.Id:D} has a path that does not match the database.");
 			}
 
-			string hash = writtenHashes.TryGetValue(file.Id, out string? writtenHash) ? writtenHash
-				: previousFiles.TryGetValue(file.Id, out SongFile? original) ? original.ContentHash
-				: throw new BookStoreValidationException("A new asset requires content.");
+			string hash = writtenHashes.TryGetValue(file.Id, out string? writtenHash)
+				? writtenHash
+				: previousFiles.TryGetValue(file.Id, out SongFile? original)
+					? original.ContentHash
+					: throw new BookStoreValidationException("A new asset requires content.");
 			if (!StringComparer.OrdinalIgnoreCase.Equals(hash, file.ContentHash))
 			{
 				throw new BookStoreValidationException($"Asset {file.Id:D} does not match its content hash.");
@@ -581,8 +588,11 @@ public sealed class FileSystemBookStore : IBookStore, IExternalBookReconciler, I
 		}
 
 		Dictionary<Guid, SongFile> nextFiles = next.SongFiles.ToDictionary(file => file.Id);
-		List<SongFile> affected = [.. current.SongFiles.Where(file => writtenHashes.ContainsKey(file.Id)
-			|| !nextFiles.TryGetValue(file.Id, out SongFile? nextFile) || !StringComparer.Ordinal.Equals(file.RelativePath, nextFile.RelativePath))];
+		List<SongFile> affected =
+		[
+			.. current.SongFiles.Where(file => writtenHashes.ContainsKey(file.Id)
+				|| !nextFiles.TryGetValue(file.Id, out SongFile? nextFile) || !StringComparer.Ordinal.Equals(file.RelativePath, nextFile.RelativePath)),
+		];
 		await this.commitLock.WaitAsync(cancellationToken).ConfigureAwait(false);
 		try
 		{

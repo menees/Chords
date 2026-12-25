@@ -39,7 +39,7 @@ public sealed partial class WindowsFileActivation
 				string? executable = Environment.ProcessPath;
 				for (int index = 0; index < count; index++)
 				{
-					string value = Marshal.PtrToStringUni(Marshal.ReadIntPtr(arguments, index * IntPtr.Size)) ?? string.Empty;
+					string value = Marshal.PtrToStringUni(Marshal.ReadIntPtr(arguments, index * nint.Size)) ?? string.Empty;
 					if (value.Length > 0 && value != "--open" && !string.Equals(value, executable, StringComparison.OrdinalIgnoreCase))
 					{
 						paths.Add(Path.GetFullPath(value));

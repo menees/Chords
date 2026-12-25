@@ -53,10 +53,12 @@ public sealed class BookImportReviewTests
 		string before = await store.ReadDatabaseJsonAsync(location, token);
 		using BookImportReview review = await BookImportService.ReviewFilesAsync(
 			store, location, [original, changed, other, unknown, renamed, novel, novel, anotherVersion], token);
-		review.Items.Select(item => item.Conflict).ShouldBe([
-			BookImportConflict.ExactDuplicate, BookImportConflict.PossibleVersion, BookImportConflict.NewSong,
-			BookImportConflict.PossibleVersion, BookImportConflict.IdenticalContent, BookImportConflict.NewSong,
-			BookImportConflict.ExactDuplicate, BookImportConflict.PossibleVersion]);
+		review.Items.Select(item => item.Conflict).ShouldBe(
+			[
+				BookImportConflict.ExactDuplicate, BookImportConflict.PossibleVersion, BookImportConflict.NewSong,
+				BookImportConflict.PossibleVersion, BookImportConflict.IdenticalContent, BookImportConflict.NewSong,
+				BookImportConflict.ExactDuplicate, BookImportConflict.PossibleVersion,
+			]);
 		review.Items.Where(item => item.Conflict != BookImportConflict.NewSong)
 			.ShouldAllBe(item => item.DefaultDecision.Action == BookImportAction.Skip);
 		review.Items[^1].Candidates.ShouldContain(candidate => candidate.IsIncoming && candidate.SongId == review.Items[5].Id);
@@ -118,8 +120,11 @@ public sealed class BookImportReviewTests
 		string first = await this.WriteAsync("first.cho", "{title: Song}\n{artist: Artist}\n[C]First");
 		string second = await this.WriteAsync("second.cho", "{title: Song}\n{artist: Artist}\n[D]Second");
 		using BookImportReview review = await BookImportService.ReviewFilesAsync(store, location, [first, second, first], token);
-		IReadOnlyList<BookImportDecision> choices = [review.Items[0].DefaultDecision,
-			new(review.Items[1].Id, BookImportAction.AddSheet, review.Items[0].Id), review.Items[2].DefaultDecision];
+		IReadOnlyList<BookImportDecision> choices =
+		[
+			review.Items[0].DefaultDecision,
+			new(review.Items[1].Id, BookImportAction.AddSheet, review.Items[0].Id), review.Items[2].DefaultDecision,
+		];
 		IReadOnlyList<BookImportResult> results = await BookImportService.ApplyReviewAsync(store, location, review, choices, device, token);
 		results.Count.ShouldBe(2);
 		results.Select(item => item.SongId).Distinct().Count().ShouldBe(1);
@@ -142,8 +147,11 @@ public sealed class BookImportReviewTests
 		string second = await this.WriteAsync("second.cho", "{title: Song}\n[D]Second");
 		using BookImportReview review = await BookImportService.ReviewFilesAsync(store, location, [first, second], token);
 		string before = await store.ReadDatabaseJsonAsync(location, token);
-		IReadOnlyList<BookImportDecision> choices = [new(review.Items[0].Id, BookImportAction.Skip),
-			new(review.Items[1].Id, BookImportAction.AddSheet, review.Items[0].Id)];
+		IReadOnlyList<BookImportDecision> choices =
+		[
+			new(review.Items[0].Id, BookImportAction.Skip),
+			new(review.Items[1].Id, BookImportAction.AddSheet, review.Items[0].Id),
+		];
 		await Should.ThrowAsync<InvalidOperationException>(() => BookImportService.ApplyReviewAsync(store, location, review, choices, device, token));
 		await Should.ThrowAsync<ArgumentException>(() => BookImportService.ApplyReviewAsync(store, location, review, [], device, token));
 		(await store.ReadDatabaseJsonAsync(location, token)).ShouldBe(before);

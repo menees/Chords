@@ -22,7 +22,7 @@ public sealed class ReplicaStateLease : IDisposable
 	private bool disposed;
 	private Guid journalId;
 	private SyncOperationJournal? currentJournal;
-	private HashSet<string> persistedCompleted = new(StringComparer.Ordinal);
+	private HashSet<string> persistedCompleted = [with(StringComparer.Ordinal)];
 
 	#endregion
 
@@ -190,7 +190,7 @@ public sealed class ReplicaStateLease : IDisposable
 
 	private static void ValidateItems(ReplicaTrackedItem[] items)
 	{
-		HashSet<string> logicalIds = new(StringComparer.Ordinal);
+		HashSet<string> logicalIds = [with(StringComparer.Ordinal)];
 		foreach (ReplicaTrackedItem item in items)
 		{
 			if (item is null || string.IsNullOrWhiteSpace(item.LogicalId) || string.IsNullOrWhiteSpace(item.ItemId)

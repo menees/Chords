@@ -38,9 +38,12 @@ public sealed partial class SongDetailsPage : ContentPage
 			summary.Append("Sheet modified: ").AppendLine(Format(sheet.Revision.ModifiedUtc == default ? null : sheet.Revision.ModifiedUtc));
 		}
 
-		string[] lists = [.. database.Setlists.Where(list => list.Entries.Any(entry => entry.SongId == songId))
-			.OrderBy(list => list.Name, StringComparer.CurrentCultureIgnoreCase)
-			.Select(list => list.IsArchived ? list.Name + " (archived)" : list.Name)];
+		string[] lists =
+		[
+			.. database.Setlists.Where(list => list.Entries.Any(entry => entry.SongId == songId))
+				.OrderBy(list => list.Name, StringComparer.CurrentCultureIgnoreCase)
+				.Select(list => list.IsArchived ? list.Name + " (archived)" : list.Name),
+		];
 		summary.AppendLine().AppendLine("Setlists");
 		summary.AppendLine(lists.Length == 0 ? "None" : string.Join(Environment.NewLine, lists));
 		if (song.SourceMetadata.Count > 0)

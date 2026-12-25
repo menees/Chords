@@ -93,7 +93,8 @@ public static class BookSyncCoordinator
 				throw new SyncMergeException("The cloud book has not been uploaded yet. Use Two-Way or Update Cloud to publish this book first.");
 			}
 
-			BookMergeBase? baseline = state.NeedsFullComparison(recoveryEpoch) || state.MergeBase is null ? null
+			BookMergeBase? baseline = state.NeedsFullComparison(recoveryEpoch) || state.MergeBase is null
+				? null
 				: JsonSerializer.Deserialize<BookMergeBase>(state.MergeBase) ?? throw new InvalidDataException("The saved merge base is empty.");
 			ChordDatabase? cloud = snapshot?.Database;
 			string? canonicalLocal = null;
@@ -104,9 +105,11 @@ public static class BookSyncCoordinator
 				|| cloud?.SongFiles.Any(LegacyPreviousSaves.IsAutomaticCopy) == true;
 			bool normalizeCloud = replica is CloudBookLease && direction != SyncDirection.UpdateThisDevice
 				&& cloud?.SongFiles.Any(file => PortableManagedFileName.WithoutLegacySyncToken(file.RelativePath, file.Id) != file.RelativePath) == true;
-			BookMergeResult merge = cloud is null && !retireCopies ? new(local, [], [])
-				: sameCatalog && !retireCopies && !normalizeCloud ? new(cloud!, [], [])
-				: BookSyncMerger.Merge(local, cloud ?? local, baseline, direction, lease.Key.DeviceId, DateTimeOffset.UtcNow);
+			BookMergeResult merge = cloud is null && !retireCopies
+				? new(local, [], [])
+				: sameCatalog && !retireCopies && !normalizeCloud
+					? new(cloud!, [], [])
+					: BookSyncMerger.Merge(local, cloud ?? local, baseline, direction, lease.Key.DeviceId, DateTimeOffset.UtcNow);
 			Guid? cloudToken = (replica as CloudBookLease)?.Token;
 			var occupied = snapshot?.FolderItems;
 			if (cloudToken.HasValue && snapshot is null)
@@ -263,7 +266,8 @@ public static class BookSyncCoordinator
 		{
 			string localJson = await store.ReadDatabaseJsonAsync(location, cancellationToken).ConfigureAwait(false);
 			CloudBookSnapshot? cloud = await CloudBookReader.ReadAsync(replica, cancellationToken).ConfigureAwait(false);
-			bool sameCloud = pending.CloudCatalog is null ? cloud is null
+			bool sameCloud = pending.CloudCatalog is null
+				? cloud is null
 				: cloud is not null && cloud.DatabaseItem.Id.Value == pending.CloudCatalog.Id
 					&& cloud.DatabaseItem.Version.Value == pending.CloudCatalog.Version;
 			bool committedCloud = pending.Direction != SyncDirection.UpdateThisDevice
@@ -495,7 +499,8 @@ public static class BookSyncCoordinator
 		state.LastLocalRevision = document.GetTargetDatabase().Revision.Revision.ToString();
 		state.RecoveryEpoch = document.RecoveryEpoch;
 		ChordDatabase acceptedCloud = document.Direction == SyncDirection.UpdateThisDevice
-			? document.GetCloudDatabase()! : document.GetCloudTargetDatabase();
+			? document.GetCloudDatabase()!
+			: document.GetCloudTargetDatabase();
 		BookMergeBase baseline = BookSyncMerger.CreateBase(acceptedCloud);
 		foreach (SyncConflict conflict in document.Conflicts.Where(conflict => conflict.Winner == SyncSide.Neither))
 		{
@@ -685,7 +690,8 @@ public static class BookSyncCoordinator
 
 	private static void RequireCloudBaseline(SyncTransferDocument document, CloudBookSnapshot? current)
 	{
-		if (document.CloudCatalog is null ? current is not null
+		if (document.CloudCatalog is null
+			? current is not null
 			: current is null || current.DatabaseItem.Id.Value != document.CloudCatalog.Id
 				|| current.DatabaseItem.Version.Value != document.CloudCatalog.Version)
 		{

@@ -75,8 +75,11 @@ public static class SongVersionComparisonService
 		ChordDatabase database = DatabaseJson.Deserialize(comparison.ExpectedJson);
 		SongFile left = database.SongFiles.Single(file => file.SongId == comparison.SongId && file.Id == comparison.Left.Id);
 		SongFile right = database.SongFiles.Single(file => file.SongId == comparison.SongId && file.Id == comparison.Right.Id);
-		List<SongFile> ordered = [.. database.SongFiles.Where(file => file.SongId == comparison.SongId)
-			.OrderByDescending(file => file.DisplayPriority).ThenBy(file => file.MediaKind).ThenBy(file => file.Id)];
+		List<SongFile> ordered =
+		[
+			.. database.SongFiles.Where(file => file.SongId == comparison.SongId)
+				.OrderByDescending(file => file.DisplayPriority).ThenBy(file => file.MediaKind).ThenBy(file => file.Id),
+		];
 		SongFile? priorDefault = ordered.FirstOrDefault(file => !file.IsArchived && file.RecoveryVersion is null);
 		SongFile kept = choice == SongVersionChoice.KeepRight ? right : left;
 		SongFile? deleted = choice == SongVersionChoice.KeepBoth ? null : kept == left ? right : left;
@@ -105,7 +108,8 @@ public static class SongVersionComparisonService
 		{
 			SongVersionSide side = kept == left ? comparison.Left : comparison.Right;
 			SongFileAnalysis? analysis = kept.MediaKind == MediaKind.Text
-				? SongFileAnalyzer.Analyze(Encoding.UTF8.GetBytes(side.Text!), kept.RelativePath) : null;
+				? SongFileAnalyzer.Analyze(Encoding.UTF8.GetBytes(side.Text!), kept.RelativePath)
+				: null;
 			UpdateActiveChart(database, kept, analysis, deviceId, now);
 		}
 
@@ -179,7 +183,8 @@ public static class SongVersionComparisonService
 		bool usedByInstruments = false)
 	{
 		string? text = file.MediaKind == MediaKind.Text
-			? await ReadTextAsync(store, location, file, cancellationToken).ConfigureAwait(false) : null;
+			? await ReadTextAsync(store, location, file, cancellationToken).ConfigureAwait(false)
+			: null;
 		return new(
 			file.Id,
 			file.RelativePath,

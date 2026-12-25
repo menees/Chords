@@ -57,7 +57,8 @@ internal sealed class SongColumnSettings(CatalogColumn always, CatalogColumn ifP
 	}
 
 	internal SongColumnMode GetMode(CatalogColumn column)
-		=> (this.Always & column) != 0 ? SongColumnMode.Always
+		=> (this.Always & column) != 0
+			? SongColumnMode.Always
 			: (this.IfPopulated & column) != 0 ? SongColumnMode.IfPopulated : SongColumnMode.Never;
 
 	private static SongColumnSettings FromModes(long modes, IReadOnlyList<SongColumn> columns)
@@ -68,7 +69,7 @@ internal sealed class SongColumnSettings(CatalogColumn always, CatalogColumn ifP
 
 	private static List<SongColumn> ParseColumns(string order)
 	{
-		List<SongColumn> result = new(SongColumns.All.Length);
+		List<SongColumn> result = [with(SongColumns.All.Length)];
 		CatalogColumn seen = CatalogColumn.None;
 		foreach (string name in order.Split(',', StringSplitOptions.RemoveEmptyEntries))
 		{

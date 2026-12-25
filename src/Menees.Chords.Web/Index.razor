@@ -85,6 +85,10 @@
             </div>
             <div class="row flex-grow-1">
                 <div class="col">
+                    @if (this.downloadError is not null)
+                    {
+                        <div role="alert" class="alert alert-warning">@this.downloadError</div>
+                    }
                     <textarea @bind="@output" @bind:event=oninput spellcheck="false" wrap="hard"
                               class="form-control font-monospace mono-font w-100 h-most" id="output"></textarea>
                 </div>

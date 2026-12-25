@@ -110,16 +110,16 @@ public sealed class BookMetadataRefreshTests
 		bad.ObservedLength = bytes.Length;
 		bad.DisplayPriority = 1;
 		byte[] alternativeBytes = Encoding.UTF8.GetBytes("{title: Do not substitute this title}\n{tag: Alternative}\n[G]Alternative sheet");
-		SongFile? alternative = includeHealthy ? new()
+		SongFile? alternative = null;
+		if (includeHealthy)
 		{
-			Id = Guid.CreateVersion7(), SongId = bad.SongId, RelativePath = "Alternative.cho", MediaKind = MediaKind.Text,
-			SourceFormat = SourceFormat.ChordPro, TextEncoding = "utf-8", ContentHash = SongFileAnalyzer.Hash(alternativeBytes),
-			ObservedLength = alternativeBytes.Length, AnalysisVersion = SongFileAnalyzer.CurrentAnalysisVersion - 1,
-			Revision = bad.Revision,
-		}
-		: null;
-		if (alternative is not null)
-		{
+			alternative = new()
+			{
+				Id = Guid.CreateVersion7(), SongId = bad.SongId, RelativePath = "Alternative.cho", MediaKind = MediaKind.Text,
+				SourceFormat = SourceFormat.ChordPro, TextEncoding = "utf-8", ContentHash = SongFileAnalyzer.Hash(alternativeBytes),
+				ObservedLength = alternativeBytes.Length, AnalysisVersion = SongFileAnalyzer.CurrentAnalysisVersion - 1,
+				Revision = bad.Revision,
+			};
 			database.SongFiles.Add(alternative);
 		}
 

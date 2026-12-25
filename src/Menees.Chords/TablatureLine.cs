@@ -73,7 +73,8 @@ public sealed class TablatureLine : TextEntry
 	internal static TablatureLine? TryParseEnvironment(LineContext context)
 		=> context.State.TryGetValue(ChordProDirectiveLine.TabStateKey, out object? state)
 			&& state is ChordProDirectiveLine && !ChordProDirectiveLine.IsEndOfTab(context.LineText)
-				? new(ChordParser.GetNoteLength(context.LineText.TrimStart()), context.LineText) : null;
+				? new(ChordParser.GetNoteLength(context.LineText.TrimStart()), context.LineText)
+				: null;
 
 	#endregion
 }

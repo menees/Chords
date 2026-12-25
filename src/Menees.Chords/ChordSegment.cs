@@ -66,7 +66,8 @@ public sealed class ChordSegment : TextSegment
 		if (!ReferenceEquals(chord, this.Chord))
 		{
 			int index = this.Text.IndexOf(this.Chord.Name, StringComparison.Ordinal);
-			string text = index < 0 ? chord.Name
+			string text = index < 0
+				? chord.Name
 				: this.Text.Remove(index, this.Chord.Name.Length).Insert(index, chord.Name);
 			result = new(chord, text);
 		}

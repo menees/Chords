@@ -42,14 +42,19 @@ internal sealed class SyncTransferJournal
 		{
 			this.RequireIdentity(document);
 			document.LocalJson = await this.ReadCatalogAsync(document, document.LocalCatalogHash, cancellationToken).ConfigureAwait(false);
-			document.TargetJson = document.TargetCatalogHash == document.LocalCatalogHash ? document.LocalJson
+			document.TargetJson = document.TargetCatalogHash == document.LocalCatalogHash
+				? document.LocalJson
 				: await this.ReadCatalogAsync(document, document.TargetCatalogHash, cancellationToken).ConfigureAwait(false);
-			document.CloudJson = document.CloudCatalogHash is null ? null
-				: document.CloudCatalogHash == document.LocalCatalogHash ? document.LocalJson
-				: await this.ReadCatalogAsync(document, document.CloudCatalogHash, cancellationToken).ConfigureAwait(false);
-			document.CloudTargetJson = document.CloudTargetCatalogHash is null ? null
-				: document.CloudTargetCatalogHash == document.CloudCatalogHash ? document.CloudJson
-				: await this.ReadCatalogAsync(document, document.CloudTargetCatalogHash, cancellationToken).ConfigureAwait(false);
+			document.CloudJson = document.CloudCatalogHash is null
+				? null
+				: document.CloudCatalogHash == document.LocalCatalogHash
+					? document.LocalJson
+					: await this.ReadCatalogAsync(document, document.CloudCatalogHash, cancellationToken).ConfigureAwait(false);
+			document.CloudTargetJson = document.CloudTargetCatalogHash is null
+				? null
+				: document.CloudTargetCatalogHash == document.CloudCatalogHash
+					? document.CloudJson
+					: await this.ReadCatalogAsync(document, document.CloudTargetCatalogHash, cancellationToken).ConfigureAwait(false);
 			this.Validate(document);
 		}
 
@@ -61,11 +66,14 @@ internal sealed class SyncTransferJournal
 		this.Validate(document);
 		document.LocalCatalogHash = await this.SaveCatalogAsync(document, document.LocalJson, cancellationToken).ConfigureAwait(false);
 		document.TargetCatalogHash = await this.SaveCatalogAsync(document, document.TargetJson, cancellationToken).ConfigureAwait(false);
-		document.CloudCatalogHash = document.CloudJson is null ? null
+		document.CloudCatalogHash = document.CloudJson is null
+			? null
 			: await this.SaveCatalogAsync(document, document.CloudJson, cancellationToken).ConfigureAwait(false);
-		document.CloudTargetCatalogHash = document.CloudTargetJson is null ? null
-			: document.CloudTargetJson == document.CloudJson ? document.CloudCatalogHash
-			: await this.SaveCatalogAsync(document, document.CloudTargetJson, cancellationToken).ConfigureAwait(false);
+		document.CloudTargetCatalogHash = document.CloudTargetJson is null
+			? null
+			: document.CloudTargetJson == document.CloudJson
+				? document.CloudCatalogHash
+				: await this.SaveCatalogAsync(document, document.CloudTargetJson, cancellationToken).ConfigureAwait(false);
 		await ReplicaJsonFile.WriteAsync(this.planPath, document, cancellationToken).ConfigureAwait(false);
 	}
 

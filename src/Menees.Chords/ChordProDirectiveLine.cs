@@ -212,9 +212,11 @@ public sealed partial class ChordProDirectiveLine : Entry
 		bool StartsWith(string text)
 			=> header.Text.Equals(text, comparison) || header.Text.StartsWith(text + ' ', comparison);
 
-		string suffix = StartsWith("Chorus") ? ChordProEnvironment.ChorusName
-			: StartsWith("Verse") ? ChordProEnvironment.VerseName
-			: ChordProEnvironment.BridgeName;
+		string suffix = StartsWith("Chorus")
+			? ChordProEnvironment.ChorusName
+			: StartsWith("Verse")
+				? ChordProEnvironment.VerseName
+				: ChordProEnvironment.BridgeName;
 
 		string? startArgument = header.Text.Equals(suffix, comparison) ? null : header.Text;
 

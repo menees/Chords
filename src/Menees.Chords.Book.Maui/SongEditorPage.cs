@@ -348,8 +348,11 @@ public sealed partial class SongEditorPage : ContentPage
 			}
 			else
 			{
-				string[] choices = [.. setlists.Select((setlist, index) =>
-					$"{index + 1}. {(this.selectedSetlists.ContainsKey(setlist.Id) ? "✓ " : string.Empty)}{setlist.Name}")];
+				string[] choices =
+				[
+					.. setlists.Select((setlist, index) =>
+						$"{index + 1}. {(this.selectedSetlists.ContainsKey(setlist.Id) ? "✓ " : string.Empty)}{setlist.Name}"),
+				];
 				string? choice = await this.DisplayActionSheetAsync("Add to Setlist on Save", "Cancel", null, choices).ConfigureAwait(true);
 				int selected = Array.IndexOf(choices, choice);
 				if (selected >= 0)

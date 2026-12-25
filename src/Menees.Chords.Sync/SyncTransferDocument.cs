@@ -59,7 +59,11 @@ internal sealed class SyncTransferDocument
 	[JsonIgnore]
 	public string LocalJson
 	{
-		get => this.localJson;
+		get
+		{
+			return this.localJson;
+		}
+
 		set
 		{
 			this.localJson = value;
@@ -70,7 +74,11 @@ internal sealed class SyncTransferDocument
 	[JsonIgnore]
 	public string TargetJson
 	{
-		get => this.targetJson;
+		get
+		{
+			return this.targetJson;
+		}
+
 		set
 		{
 			this.targetJson = value;
@@ -81,7 +89,11 @@ internal sealed class SyncTransferDocument
 	[JsonIgnore]
 	public string? CloudJson
 	{
-		get => this.cloudJson;
+		get
+		{
+			return this.cloudJson;
+		}
+
 		set
 		{
 			this.cloudJson = value;
@@ -113,10 +125,12 @@ internal sealed class SyncTransferDocument
 		=> this.targetDatabase ??= this.TargetJson == this.LocalJson ? this.GetLocalDatabase() : DatabaseJson.Deserialize(this.TargetJson);
 
 	internal ChordDatabase? GetCloudDatabase()
-		=> this.CloudJson is null ? null : this.cloudDatabase
-			??= this.CloudJson == this.LocalJson ? this.GetLocalDatabase() : DatabaseJson.Deserialize(this.CloudJson);
+		=> this.CloudJson is null
+			? null
+			: this.cloudDatabase ??= this.CloudJson == this.LocalJson ? this.GetLocalDatabase() : DatabaseJson.Deserialize(this.CloudJson);
 
-	internal ChordDatabase GetCloudTargetDatabase() => this.CloudTargetJson is null ? this.GetTargetDatabase()
+	internal ChordDatabase GetCloudTargetDatabase() => this.CloudTargetJson is null
+		? this.GetTargetDatabase()
 		: this.cloudTargetDatabase ??= this.CloudTargetJson == this.CloudJson ? this.GetCloudDatabase()! : DatabaseJson.Deserialize(this.CloudTargetJson);
 
 	internal void SetParsedTarget(ChordDatabase database) => this.targetDatabase = database;

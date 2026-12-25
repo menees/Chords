@@ -16,7 +16,7 @@ public sealed class PerformanceSessionRecoveryTests
 	public void TenThousandSongRecoveryKeepsTheFinalCursorAndSerializedContextWithinTheReadLimit()
 	{
 		ChordDatabase database = new() { Id = Guid.NewGuid() };
-		List<Guid> ids = new(PerformanceSessionRecovery.MaximumSongs);
+		List<Guid> ids = [with(PerformanceSessionRecovery.MaximumSongs)];
 		for (int index = 0; index < PerformanceSessionRecovery.MaximumSongs; index++)
 		{
 			Guid id = Guid.NewGuid();

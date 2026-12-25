@@ -12,11 +12,12 @@ public sealed class MetadataDirectiveImport
 {
 	#region Implementation
 
-	private static readonly HashSet<string> SupportedNames = new(StringComparer.Ordinal)
-	{
+	private static readonly HashSet<string> SupportedNames =
+	[
+		with(StringComparer.Ordinal),
 		"title", "subtitle", "sorttitle", "artist", "sortartist", "album", "year", "composer", "lyricist", "copyright",
 		"key", "capo", "tempo", "time", "duration", "tag", "genre",
-	};
+	];
 
 	private readonly string source;
 	private readonly string newline;
@@ -36,7 +37,7 @@ public sealed class MetadataDirectiveImport
 		List<(int Start, string Text, string Ending)> lines = ReadLines(source);
 		this.newline = lines.Where(line => line.Ending.Length > 0).GroupBy(line => line.Ending)
 			.OrderByDescending(group => group.Count()).Select(group => group.Key).FirstOrDefault() ?? Environment.NewLine;
-		Dictionary<string, List<MetadataDirectiveOccurrence>> occurrences = new(StringComparer.Ordinal);
+		Dictionary<string, List<MetadataDirectiveOccurrence>> occurrences = [with(StringComparer.Ordinal)];
 		bool leading = true;
 		int insertionOffset = 0, insertionNumber = 1;
 		Entry? Parse(LineContext context)
@@ -87,13 +88,16 @@ public sealed class MetadataDirectiveImport
 		{
 			["title"] = [metadata.Title], ["artist"] = metadata.Artists, ["tag"] = metadata.Tags,
 		};
-		this.Proposals = [.. values.Where(pair => SupportedNames.Contains(pair.Key) && pair.Value.Any(value => !string.IsNullOrWhiteSpace(value)))
-			.Select(pair => new MetadataDirectiveProposal(
-				pair.Key,
-				[.. pair.Value.Where(value => !string.IsNullOrWhiteSpace(value))],
-				occurrences.TryGetValue(pair.Key, out List<MetadataDirectiveOccurrence>? existing) ? existing : []))
-			.Where(proposal => proposal.Occurrences.Any(occurrence => !occurrence.CanReplace)
-				|| !proposal.Values.SequenceEqual(proposal.Occurrences.Select(occurrence => occurrence.Value), StringComparer.Ordinal))];
+		this.Proposals =
+		[
+			.. values.Where(pair => SupportedNames.Contains(pair.Key) && pair.Value.Any(value => !string.IsNullOrWhiteSpace(value)))
+				.Select(pair => new MetadataDirectiveProposal(
+					pair.Key,
+					[.. pair.Value.Where(value => !string.IsNullOrWhiteSpace(value))],
+					occurrences.TryGetValue(pair.Key, out List<MetadataDirectiveOccurrence>? existing) ? existing : []))
+				.Where(proposal => proposal.Occurrences.Any(occurrence => !occurrence.CanReplace)
+					|| !proposal.Values.SequenceEqual(proposal.Occurrences.Select(occurrence => occurrence.Value), StringComparer.Ordinal)),
+		];
 	}
 
 	public IReadOnlyList<MetadataDirectiveProposal> Proposals { get; }
@@ -104,7 +108,7 @@ public sealed class MetadataDirectiveImport
 		ArgumentNullException.ThrowIfNull(selections);
 		List<EditorTextChange> changes = [];
 		List<string> additions = [];
-		HashSet<string> selected = new(StringComparer.Ordinal);
+		HashSet<string> selected = [with(StringComparer.Ordinal)];
 		foreach (MetadataDirectiveSelection selection in selections)
 		{
 			if (!selected.Add(selection.Name))

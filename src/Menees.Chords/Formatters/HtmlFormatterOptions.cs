@@ -16,7 +16,7 @@ public sealed class HtmlFormatterOptions
 {
 	#region Private Data Members
 
-	private readonly SortedDictionary<string, EnvironmentStyle> environmentStyles = new(StringComparer.OrdinalIgnoreCase);
+	private readonly SortedDictionary<string, EnvironmentStyle> environmentStyles = [with(StringComparer.OrdinalIgnoreCase)];
 
 	#endregion
 

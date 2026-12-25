@@ -164,7 +164,7 @@ public sealed class DisplaySettingsTests
 		await session.ReloadAsync(token);
 
 		DeviceSettingsOverride deviceOverride = new() { Display = new() { NotationSystem = "Nashville" } };
-		HashSet<string> enabled = new(StringComparer.Ordinal) { "Nashville", "Roman" };
+		HashSet<string> enabled = [with(StringComparer.Ordinal), "Nashville", "Roman"];
 		Task<BookSongPresentation> RenderAsync(string? quick = null)
 			=> session.GetPresentationAsync(song, null, null, null, quick, 0, null, null, deviceOverride, null, token, enabled);
 

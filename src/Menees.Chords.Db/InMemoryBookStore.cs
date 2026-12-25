@@ -97,11 +97,14 @@ public sealed class InMemoryBookStore : IBookStore
 		lock (this.syncRoot)
 		{
 			BookState state = this.GetState(location);
-			descriptors = [.. state.Assets.OrderBy(pair => pair.Key).Select(pair => new ManagedAssetDescriptor(
-				pair.Key,
-				pair.Value.RelativePath,
-				pair.Value.Content.LongLength,
-				pair.Value.ContentHash))];
+			descriptors =
+			[
+				.. state.Assets.OrderBy(pair => pair.Key).Select(pair => new ManagedAssetDescriptor(
+					pair.Key,
+					pair.Value.RelativePath,
+					pair.Value.Content.LongLength,
+					pair.Value.ContentHash)),
+			];
 		}
 
 		foreach (ManagedAssetDescriptor descriptor in descriptors)
@@ -181,7 +184,7 @@ public sealed class InMemoryBookStore : IBookStore
 		lock (this.syncRoot)
 		{
 			BookState state = this.GetState(location);
-			Dictionary<Guid, AssetState> assets = new(state.Assets);
+			Dictionary<Guid, AssetState> assets = [with(state.Assets)];
 			IStagedBookWrite result = new StagedWrite(this, location, state.DatabaseJson, assets, state.Version);
 			return Task.FromResult(result);
 		}

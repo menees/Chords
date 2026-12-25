@@ -28,8 +28,15 @@ internal static class CloudWriteIntent
 	{
 		ChordDatabase target = transfer.GetCloudTargetDatabase();
 		HashSet<string> retained = new(target.SongFiles.Select(file => file.RelativePath), PortableManagedFileName.Comparer);
-		SyncItemReceipt[] obsolete = before is null ? [] : [.. before.ManagedItems.Values
-			.Where(item => !retained.Contains(item.Name)).Select(SyncItemReceipt.From)];
+		SyncItemReceipt[] obsolete = [];
+		if (before is not null)
+		{
+			obsolete =
+			[
+				.. before.ManagedItems.Values.Where(item => !retained.Contains(item.Name)).Select(SyncItemReceipt.From),
+			];
+		}
+
 		if (obsolete.Length == 0 && !transfer.Assets.Any(asset => asset.Upload))
 		{
 			return;
@@ -40,11 +47,14 @@ internal static class CloudWriteIntent
 		{
 			Dictionary<Guid, SongFile> files = target.SongFiles.ToDictionary(file => file.Id);
 			Dictionary<Guid, Song> songs = target.Songs.ToDictionary(song => song.Id);
-			Upload[] uploads = [.. transfer.Assets.Where(asset => asset.Upload).Select(asset =>
-			{
-				SongFile file = files[asset.FileId];
-				return new Upload(file, songs[file.SongId]);
-			})];
+			Upload[] uploads =
+			[
+				.. transfer.Assets.Where(asset => asset.Upload).Select(asset =>
+				{
+					SongFile file = files[asset.FileId];
+					return new Upload(file, songs[file.SongId]);
+				}),
+			];
 			Intent intent = new(transfer.Id, transfer.BookId, target.Name, transfer.CloudCatalog, uploads, obsolete);
 			using MemoryStream content = new(JsonSerializer.SerializeToUtf8Bytes(intent), writable: false);
 			await replica.CreateAsync(IntentName, content, cancellationToken).ConfigureAwait(false);
@@ -106,8 +116,11 @@ internal static class CloudWriteIntent
 
 		HashSet<string> retained = new(target.SongFiles.Select(file => file.RelativePath), PortableManagedFileName.Comparer);
 		HashSet<string> obsolete = new(previous?.SongFiles.Select(file => file.RelativePath) ?? [], PortableManagedFileName.Comparer);
-		HashSet<Guid> known = [.. target.SongFiles.Select(file => file.Id), .. target.Tombstones
-			.Where(item => item.EntityType == nameof(SongFile)).Select(item => item.EntityId)];
+		HashSet<Guid> known =
+		[
+			.. target.SongFiles.Select(file => file.Id), .. target.Tombstones
+				.Where(item => item.EntityType == nameof(SongFile)).Select(item => item.EntityId),
+		];
 		List<CloudReplicaItem> removals = [];
 		foreach (CloudReplicaItem item in snapshot.FolderItems.Values)
 		{
@@ -131,7 +144,8 @@ internal static class CloudWriteIntent
 	#region Private Methods
 
 	private static bool Matches(Intent intent, CloudBookSnapshot? snapshot)
-		=> intent.Baseline is null ? snapshot is null
+		=> intent.Baseline is null
+			? snapshot is null
 			: snapshot is not null && snapshot.DatabaseItem.Id.Value == intent.Baseline.Id
 				&& snapshot.DatabaseItem.Version.Value == intent.Baseline.Version;
 

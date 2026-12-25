@@ -467,7 +467,8 @@ public sealed partial class BookApplicationSession
 			}
 
 			await using IStagedBookWrite? write = changedText
-				? await activeStore.StageWriteAsync(activeLocation, expectedJson, cancellationToken).ConfigureAwait(false) : null;
+				? await activeStore.StageWriteAsync(activeLocation, expectedJson, cancellationToken).ConfigureAwait(false)
+				: null;
 			if (write is not null)
 			{
 				SongFile file = database.SongFiles.Single(item => item.Id == original.FileId);

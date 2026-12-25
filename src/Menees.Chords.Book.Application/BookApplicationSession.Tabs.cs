@@ -28,20 +28,23 @@ public sealed partial class BookApplicationSession
 			.Sort(songIds, field, descending, lastAccessedUtc);
 
 	public IReadOnlyList<CustomTabCatalogItem> GetCustomTabs()
-		=> [.. (this.Database ?? throw new InvalidOperationException("No book is open.")).CustomTabs
-			.OrderBy(tab => tab.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(tab => tab.Id)
-			.Select(tab => new CustomTabCatalogItem(
-				tab.Id,
-				tab.Name,
-				tab.Filter?.Value ?? string.Empty,
-				tab.GroupBy,
-				IsSupported(tab),
-				tab.Sort.FirstOrDefault()?.Field ?? "title",
-				tab.Sort.FirstOrDefault()?.Descending ?? false)
-			{
-				UseLegacySearchSyntax = tab.Filter is { Operator: LegacySearch, Value: string filter }
-					&& BookSearchQuery.UsesBooleanSyntax(filter),
-			})];
+		=>
+		[
+			.. (this.Database ?? throw new InvalidOperationException("No book is open.")).CustomTabs
+				.OrderBy(tab => tab.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(tab => tab.Id)
+				.Select(tab => new CustomTabCatalogItem(
+					tab.Id,
+					tab.Name,
+					tab.Filter?.Value ?? string.Empty,
+					tab.GroupBy,
+					IsSupported(tab),
+					tab.Sort.FirstOrDefault()?.Field ?? "title",
+					tab.Sort.FirstOrDefault()?.Descending ?? false)
+				{
+					UseLegacySearchSyntax = tab.Filter is { Operator: LegacySearch, Value: string filter }
+						&& BookSearchQuery.UsesBooleanSyntax(filter),
+				}),
+		];
 
 	public async Task<Guid> SaveCustomTabAsync(
 		Guid? id, string name, string search, string? groupBy, Guid deviceId, CancellationToken cancellationToken = default)

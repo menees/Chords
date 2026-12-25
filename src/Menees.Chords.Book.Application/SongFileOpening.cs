@@ -23,9 +23,12 @@ public static class SongFileOpening
 			session.ValidateImportReview(review);
 
 			BookImportItem? item = review.Items.SingleOrDefault();
-			BookImportCandidate[] matches = [.. (item?.Candidates ?? []).Where(candidate => !candidate.IsIncoming
-				&& StringComparer.OrdinalIgnoreCase.Equals(candidate.ContentHash, item?.ContentHash))
-				.OrderBy(candidate => candidate.IsArchived).ThenByDescending(candidate => candidate.IsDefault).DistinctBy(candidate => candidate.SongId)];
+			BookImportCandidate[] matches =
+			[
+				.. (item?.Candidates ?? []).Where(candidate => !candidate.IsIncoming
+					&& StringComparer.OrdinalIgnoreCase.Equals(candidate.ContentHash, item?.ContentHash))
+					.OrderBy(candidate => candidate.IsArchived).ThenByDescending(candidate => candidate.IsDefault).DistinctBy(candidate => candidate.SongId),
+			];
 			SongFileOpenResult result;
 			if (item is null)
 			{

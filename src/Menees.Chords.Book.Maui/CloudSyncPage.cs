@@ -300,8 +300,11 @@ public sealed partial class CloudSyncPage : ContentPage
 		this.ShowSyncStep(BookSyncPhase.Comparing, "Finding cloud books…");
 		bool replaceEmpty = EmptyBookAdoption.IsEligible(this.session.Database!);
 		IReadOnlyList<CloudBookChoice> available = await Task.Run(() => this.connection.ListBooksAsync(token), token).ConfigureAwait(true);
-		CloudBookChoice[] books = [.. available.Where(book => !replaceEmpty || book.SongCount != 0)
-			.OrderByDescending(book => book.SongCount)];
+		CloudBookChoice[] books =
+		[
+			.. available.Where(book => !replaceEmpty || book.SongCount != 0)
+				.OrderByDescending(book => book.SongCount),
+		];
 		if (books.Length == 0)
 		{
 			this.status.Text = replaceEmpty
@@ -404,7 +407,8 @@ public sealed partial class CloudSyncPage : ContentPage
 			}
 			catch (OperationCanceledException)
 			{
-				this.status.Text = this.downloading ? "Download canceled. Your current book was retained; choose Download Book to try again."
+				this.status.Text = this.downloading
+					? "Download canceled. Your current book was retained; choose Download Book to try again."
 					: "Canceled. Transfer progress was retained; use Sync Now to resume.";
 			}
 			catch (SyncMergeException exception) when (exception.Details.Count > 0)
@@ -444,7 +448,8 @@ public sealed partial class CloudSyncPage : ContentPage
 	{
 		bool countsWithinStep = update.Phase is BookSyncPhase.PreparingSheets or BookSyncPhase.UploadingSheets or BookSyncPhase.CleaningCloud;
 		double fraction = countsWithinStep && update.TotalSheets is > 0 && update.CompletedSheets is int completed
-			? Math.Clamp((double)completed / update.TotalSheets.Value, 0, 1) : 0;
+			? Math.Clamp((double)completed / update.TotalSheets.Value, 0, 1)
+			: 0;
 		this.ShowSyncStep(update.Phase, update.Message, fraction);
 	}
 

@@ -23,7 +23,7 @@ public sealed class BookSyncMerger
 	private readonly Guid deviceId;
 	private readonly List<SyncConflict> conflicts = [];
 	private readonly List<SyncRecoverySource> recoveries = [];
-	private readonly Dictionary<string, Tombstone> tombstones = new(StringComparer.Ordinal);
+	private readonly Dictionary<string, Tombstone> tombstones = [with(StringComparer.Ordinal)];
 	private readonly List<SongFile> recoveryFiles = [];
 	private List<(object Entity, string Reason)>? blockers;
 	private HashSet<Guid>? deferredAssignments;
@@ -117,11 +117,17 @@ public sealed class BookSyncMerger
 		Setlists = merged.Setlists,
 		InstrumentProfiles = merged.InstrumentProfiles,
 		CustomTabs = merged.CustomTabs,
-		SongInstrumentSettings = [.. merged.SongInstrumentSettings.Concat(source.SongInstrumentSettings
-			.Where(item => deferred.Contains(item.Id)).Select(SyncEntityFingerprint.Clone)).OrderBy(item => item.Id)],
-		Tombstones = [.. merged.Tombstones.Concat(source.Tombstones
-			.Where(item => item.EntityType == nameof(SongInstrumentSetting) && deferred.Contains(item.EntityId))
-			.Select(SyncEntityFingerprint.Clone)).OrderBy(item => item.EntityType, StringComparer.Ordinal).ThenBy(item => item.EntityId)],
+		SongInstrumentSettings =
+		[
+			.. merged.SongInstrumentSettings.Concat(source.SongInstrumentSettings
+				.Where(item => deferred.Contains(item.Id)).Select(SyncEntityFingerprint.Clone)).OrderBy(item => item.Id),
+		],
+		Tombstones =
+		[
+			.. merged.Tombstones.Concat(source.Tombstones
+				.Where(item => item.EntityType == nameof(SongInstrumentSetting) && deferred.Contains(item.EntityId))
+				.Select(SyncEntityFingerprint.Clone)).OrderBy(item => item.EntityType, StringComparer.Ordinal).ThenBy(item => item.EntityId),
+		],
 	};
 
 	private static void ValidateTarget(ChordDatabase merged, ChordDatabase local, ChordDatabase cloud)
@@ -153,8 +159,11 @@ public sealed class BookSyncMerger
 		if (automaticCopies.Length > 0)
 		{
 			// A copy explicitly restored by a peer is an ordinary sheet and follows normal conflict rules.
-			HashSet<Guid> retained = [.. local.SongFiles.Concat(cloud.SongFiles)
-				.Where(file => !LegacyPreviousSaves.IsAutomaticCopy(file)).Select(file => file.Id)];
+			HashSet<Guid> retained =
+			[
+				.. local.SongFiles.Concat(cloud.SongFiles)
+					.Where(file => !LegacyPreviousSaves.IsAutomaticCopy(file)).Select(file => file.Id),
+			];
 			foreach (SongFile file in automaticCopies.OrderByDescending(file => file.Revision.Revision))
 			{
 				if (!retained.Contains(file.Id))
@@ -475,9 +484,11 @@ public sealed class BookSyncMerger
 		{
 			SyncDirection.UpdateThisDevice => SyncSide.Cloud,
 			SyncDirection.UpdateCloud => SyncSide.Local,
-			_ => left == right || !cloudChanged ? SyncSide.Local
-				: !localChanged ? SyncSide.Cloud
-				: local is SongInstrumentSetting ? SyncSide.Local : this.Choose(stamp(local), stamp(cloud), left, right),
+			_ => left == right || !cloudChanged
+				? SyncSide.Local
+				: !localChanged
+					? SyncSide.Cloud
+					: local is SongInstrumentSetting ? SyncSide.Local : this.Choose(stamp(local), stamp(cloud), left, right),
 		};
 		if (left != right && ((localChanged && cloudChanged) || this.direction != SyncDirection.TwoWay))
 		{

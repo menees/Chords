@@ -8,7 +8,8 @@ public static class TransposeChoice
 	{
 		string number = offset.ToString("+0;-0;0", CultureInfo.InvariantCulture);
 		string? name = Key.TryParse(originalKey, out Key? key)
-			? Chord.Parse(key.Name).Transpose(checked((sbyte)offset), GetSpelling(offset)).Name : null;
+			? Chord.Parse(key.Name).Transpose(checked((sbyte)offset), GetSpelling(offset)).Name
+			: null;
 		return name is null ? number : $"{KeyDisplay.Format(name)} ({number})";
 	}
 

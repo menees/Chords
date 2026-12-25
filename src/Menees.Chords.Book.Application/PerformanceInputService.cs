@@ -46,7 +46,8 @@ public sealed class PerformanceInputService
 			{
 				string json = Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/'));
 				PerformanceKeyGesture? parsed = json.Length <= MaximumGestureJsonLength
-					? JsonSerializer.Deserialize<PerformanceKeyGesture>(json, JsonSerializerOptions.Web) : null;
+					? JsonSerializer.Deserialize<PerformanceKeyGesture>(json, JsonSerializerOptions.Web)
+					: null;
 				if (parsed is not null && IsValidGesture(parsed))
 				{
 					gesture = parsed;

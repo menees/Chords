@@ -23,7 +23,7 @@ public sealed class OneDriveHttpTransport : IOneDriveTransport, IDisposable
 	private readonly OneDriveGraphClient graph;
 	private readonly IOneDriveTokenProvider tokens;
 	private readonly Lock childrenLock = new();
-	private readonly HashSet<string> knownChildren = new(StringComparer.Ordinal);
+	private readonly HashSet<string> knownChildren = [with(StringComparer.Ordinal)];
 
 	#endregion
 
@@ -66,7 +66,7 @@ public sealed class OneDriveHttpTransport : IOneDriveTransport, IDisposable
 	{
 		List<CloudReplicaItem> items = [];
 		Uri? next = Graph("me/drive/items/" + Escape(this.Identity.RemoteFolderId) + "/children?$select=id,name,eTag,size,file,folder,parentReference");
-		HashSet<string> pages = new(StringComparer.Ordinal);
+		HashSet<string> pages = [with(StringComparer.Ordinal)];
 		while (next is not null)
 		{
 			if (!pages.Add(next.AbsoluteUri))

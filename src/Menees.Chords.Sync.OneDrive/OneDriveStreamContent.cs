@@ -7,11 +7,11 @@ using System.Threading.Tasks;
 namespace Menees.Chords.Sync.OneDrive;
 
 /// <summary>Streams the caller's remaining content without taking ownership of its stream.</summary>
-internal sealed class OneDriveStreamContent(Stream source, long length) : HttpContent
+internal sealed class OneDriveStreamContent(Stream source, long contentLength) : HttpContent
 {
-	protected override bool TryComputeLength(out long computedLength)
+	protected override bool TryComputeLength(out long length)
 	{
-		computedLength = length;
+		length = contentLength;
 		return true;
 	}
 

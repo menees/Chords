@@ -13,9 +13,9 @@ public sealed class CatalogValueSelection
 {
 	#region Private Data
 
-	private readonly Dictionary<string, string> choices = new(StringComparer.OrdinalIgnoreCase);
+	private readonly Dictionary<string, string> choices = [with(StringComparer.OrdinalIgnoreCase)];
 	private readonly List<string> selected = [];
-	private readonly HashSet<string> selectedKeys = new(StringComparer.OrdinalIgnoreCase);
+	private readonly HashSet<string> selectedKeys = [with(StringComparer.OrdinalIgnoreCase)];
 	private readonly ReadOnlyCollection<string> selection;
 	private IReadOnlyList<string> ordered = [];
 
@@ -60,8 +60,9 @@ public sealed class CatalogValueSelection
 	public IReadOnlyList<string> Filter(string? query)
 	{
 		query = Key(query ?? string.Empty);
-		return query.Length == 0 ? this.ordered : Array.AsReadOnly(this.ordered.Where(value =>
-			CultureInfo.InvariantCulture.CompareInfo.IndexOf(value, query, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0).ToArray());
+		bool Matches(string value) => CultureInfo.InvariantCulture.CompareInfo.IndexOf(
+			value, query, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0;
+		return query.Length == 0 ? this.ordered : Array.AsReadOnly(this.ordered.Where(Matches).ToArray());
 	}
 
 	public void SetSelected(string value, bool selected)

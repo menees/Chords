@@ -15,7 +15,7 @@ internal static class Program
 	{
 		try
 		{
-			RootCommand root = new("Commands for working with chord sheet files.");
+			RootCommand root = [with("Commands for working with chord sheet files.")];
 
 			// LONG-TERM-TODO: Other possible commands (or convert options):
 			// normalize - Call Chord.Normalize() for every parsed Chord in a document.

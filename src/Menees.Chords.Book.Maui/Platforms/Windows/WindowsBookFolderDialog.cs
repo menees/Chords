@@ -30,15 +30,15 @@ internal static partial class WindowsBookFolderDialog
 	internal partial interface IFileDialog
 	{
 		[PreserveSig]
-		int Show(IntPtr owner);
+		int Show(nint owner);
 
-		void SetFileTypes(uint count, IntPtr filters);
+		void SetFileTypes(uint count, nint filters);
 
 		void SetFileTypeIndex(uint index);
 
 		void GetFileTypeIndex(out uint index);
 
-		void Advise(IntPtr events, out uint cookie);
+		void Advise(nint events, out uint cookie);
 
 		void Unadvise(uint cookie);
 
@@ -56,7 +56,7 @@ internal static partial class WindowsBookFolderDialog
 
 		void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string name);
 
-		void GetFileName(out IntPtr name);
+		void GetFileName(out nint name);
 
 		void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string title);
 
@@ -64,30 +64,30 @@ internal static partial class WindowsBookFolderDialog
 
 		void SetFileNameLabel([MarshalAs(UnmanagedType.LPWStr)] string text);
 
-		void GetResult(out IntPtr item);
+		void GetResult(out nint item);
 	}
 
 	[GeneratedComInterface]
 	[Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE")]
 	internal partial interface IShellItem
 	{
-		void BindToHandler(IntPtr context, ref Guid handler, ref Guid interfaceId, out IntPtr result);
+		void BindToHandler(nint context, ref Guid handler, ref Guid interfaceId, out nint result);
 
 		void GetParent(out IShellItem parent);
 
-		void GetDisplayName(uint kind, out IntPtr name);
+		void GetDisplayName(uint kind, out nint name);
 	}
 
 	#endregion
 
 	#region Public Methods
 
-	public static string? Show(IntPtr owner, CancellationToken cancellationToken)
+	public static string? Show(nint owner, CancellationToken cancellationToken)
 	{
 		cancellationToken.ThrowIfCancellationRequested();
 		Guid classId = new("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7");
 		Guid interfaceId = typeof(IFileDialog).GUID;
-		Marshal.ThrowExceptionForHR(CoCreateInstance(in classId, IntPtr.Zero, 1, in interfaceId, out IntPtr pointer));
+		Marshal.ThrowExceptionForHR(CoCreateInstance(in classId, nint.Zero, 1, in interfaceId, out nint pointer));
 		IFileDialog dialog = Wrap<IFileDialog>(pointer);
 		string? result = null;
 		try
@@ -101,11 +101,11 @@ internal static partial class WindowsBookFolderDialog
 			if (status != Canceled)
 			{
 				Marshal.ThrowExceptionForHR(status);
-				dialog.GetResult(out IntPtr itemPointer);
+				dialog.GetResult(out nint itemPointer);
 				IShellItem item = Wrap<IShellItem>(itemPointer);
 				try
 				{
-					item.GetDisplayName(FileSystemPath, out IntPtr path);
+					item.GetDisplayName(FileSystemPath, out nint path);
 					try
 					{
 						result = Marshal.PtrToStringUni(path);
@@ -133,7 +133,7 @@ internal static partial class WindowsBookFolderDialog
 
 	#region Private Methods
 
-	private static T Wrap<T>(IntPtr pointer)
+	private static T Wrap<T>(nint pointer)
 	{
 		try
 		{

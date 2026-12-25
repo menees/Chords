@@ -90,9 +90,11 @@ public sealed partial class ImportReviewPage : ContentPage
 			+ $"{this.rows.Count(row => row.Item?.Conflict == BookImportConflict.ExactDuplicate):N0} exact duplicates · "
 			+ $"{this.rows.Count(row => row.Item is BookImportItem item && IsConflict(item)):N0} possible conflicts · "
 			+ $"{this.review.Failures.Count:N0} could not process";
-		this.filter.SelectedIndex = this.review.Failures.Count > 0 ? FailedFilesIndex
-			: this.rows.Any(row => row.Item is BookImportItem item && IsConflict(item)) ? 0
-			: this.rows.Any(row => row.Item?.Conflict == BookImportConflict.NewSong) ? 1 : AllFilesIndex;
+		this.filter.SelectedIndex = this.review.Failures.Count > 0
+			? FailedFilesIndex
+			: this.rows.Any(row => row.Item is BookImportItem item && IsConflict(item))
+				? 0
+				: this.rows.Any(row => row.Item?.Conflict == BookImportConflict.NewSong) ? 1 : AllFilesIndex;
 		this.UpdateSummary();
 	}
 
@@ -184,7 +186,8 @@ public sealed partial class ImportReviewPage : ContentPage
 				var comparison = await this.session.CompareImportAsync(snapshot, item.Id, match.SheetId, token).ConfigureAwait(true);
 				HashSet<Guid> incoming = [.. snapshot.Items.Select(item => item.Id)];
 				SongVersionComparisonPage page = new(comparison, this.session, side => incoming.Contains(side.Id)
-					? snapshot.OpenCapturedSource(side.Id) : File.OpenRead(Path.Combine(this.session.DirectoryPath!, side.Name)));
+					? snapshot.OpenCapturedSource(side.Id)
+					: File.OpenRead(Path.Combine(this.session.DirectoryPath!, side.Name)));
 				await this.Navigation.PushAsync(page).ConfigureAwait(true);
 				await page.Completion.ConfigureAwait(true);
 			}).ConfigureAwait(true);
@@ -272,8 +275,10 @@ public sealed partial class ImportReviewPage : ContentPage
 			&& item.Candidates[this.candidate.SelectedIndex].CanCompare;
 		this.comparisonHint.IsVisible = idle && this.files.SelectedItem is ImportReviewRow { Item: not null } && !this.compare.IsEnabled;
 		this.comparisonHint.Text = this.files.SelectedItem is ImportReviewRow { Item.Candidates.Count: 0 }
-			? "No related sheet is available to compare." : this.candidate.SelectedIndex < 0 ? "Select a related song and sheet to compare."
-			: "This song has no sheet to compare.";
+			? "No related sheet is available to compare."
+			: this.candidate.SelectedIndex < 0
+				? "Select a related song and sheet to compare."
+				: "This song has no sheet to compare.";
 		this.cancel.IsVisible = !idle;
 	}
 

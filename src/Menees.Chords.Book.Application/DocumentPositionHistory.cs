@@ -8,8 +8,11 @@ public sealed class DocumentPositionHistory
 
 	public DocumentPositionHistory(IEnumerable<SavedDocumentPosition>? saved = null)
 	{
-		this.positions = [.. (saved ?? []).Where(item => item?.Key is not null && item.Key.SongId != Guid.Empty
-			&& item.Position is not null && IsValid(item.Position)).DistinctBy(item => item.Key).Take(MaximumPositions)];
+		this.positions =
+		[
+			.. (saved ?? []).Where(item => item?.Key is not null && item.Key.SongId != Guid.Empty
+				&& item.Position is not null && IsValid(item.Position)).DistinctBy(item => item.Key).Take(MaximumPositions),
+		];
 		this.Positions = this.positions.AsReadOnly();
 	}
 

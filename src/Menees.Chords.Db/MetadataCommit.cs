@@ -17,7 +17,8 @@ internal static class MetadataCommit
 		}
 
 		Dictionary<Guid, JsonElement> files = previous.RootElement.TryGetProperty("songFiles", out JsonElement previousFiles)
-			? previousFiles.EnumerateArray().ToDictionary(file => file.GetProperty("id").GetGuid()) : [];
+			? previousFiles.EnumerateArray().ToDictionary(file => file.GetProperty("id").GetGuid())
+			: [];
 		if (files.Count != next.SongFiles.Count || next.SongFiles.Any(file => !files.TryGetValue(file.Id, out JsonElement old)
 			|| old.GetProperty("songId").GetGuid() != file.SongId || old.GetProperty("relativePath").GetString() != file.RelativePath
 			|| (old.TryGetProperty("contentHash", out JsonElement hash) ? hash.GetString() : string.Empty) != file.ContentHash

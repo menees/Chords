@@ -146,7 +146,7 @@ public sealed partial class ChordProDirectiveArgs
 
 		public AttributeDictionary()
 		{
-			this.dictionary = new(Comparer);
+			this.dictionary = [with(Comparer)];
 		}
 
 		#endregion

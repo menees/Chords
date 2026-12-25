@@ -372,8 +372,10 @@ internal static class NativeSongMetadataSmoke
 	private static async Task<byte[]> EntryPixelsAsync(NativeEntry entry)
 	{
 		await Task.Delay(100);
+		// Compare every text pixel independently of the animated WinUI border.
+		var content = Descendants(entry).OfType<ScrollViewer>().Single(element => element.Name == "ContentElement");
 		var bitmap = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
-		await bitmap.RenderAsync(entry);
+		await bitmap.RenderAsync(content);
 		return (await bitmap.GetPixelsAsync()).ToArray();
 	}
 
@@ -440,7 +442,9 @@ internal static class NativeSongMetadataSmoke
 			var preview = editor.FindByName<FluentIconToggle>("showPreview");
 			var copy = editor.FindByName<FluentIconButton>("copyLyricsButton");
 			Check(preview.Icon == "ReadingList" && toolbar.Children.IndexOf(exportButton) + 1 == toolbar.Children.IndexOf(preview)
-				&& toolbar.Children.IndexOf(editor.FindByName<Microsoft.Maui.Controls.Button>("cleanButton")) + 1 == toolbar.Children.IndexOf(importButton),
+				&& toolbar.Children.IndexOf(clean) + 2 == toolbar.Children.IndexOf(importButton)
+				&& toolbar.Children[toolbar.Children.IndexOf(clean) + 1] is Microsoft.Maui.Controls.BoxView { InputTransparent: true }
+				&& Math.Abs(importButton.X - clean.X - clean.Width - 8) < 1,
 				"Preview does not follow Clean, Import and Export with ReadingList");
 			Check(toolbar.Children.IndexOf(preview) + 1 == toolbar.Children.IndexOf(copy) && ReferenceEquals(toolbar.Children.Last(), copy),
 				"Copy Lyrics is not last after Preview");

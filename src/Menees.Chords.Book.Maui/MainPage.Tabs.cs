@@ -19,9 +19,11 @@ public partial class MainPage
 	#region Private Properties
 
 	private CustomTabCatalogItem? CurrentCustomTab => this.ManagementTabs.SelectedIndex >= FirstCustomTabIndex
-		? this.customTabs.ElementAtOrDefault(this.ManagementTabs.SelectedIndex - FirstCustomTabIndex) : null;
+		? this.customTabs.ElementAtOrDefault(this.ManagementTabs.SelectedIndex - FirstCustomTabIndex)
+		: null;
 
-	private string CurrentViewKey => this.ManagementTabs.SelectedIndex == RecentTabIndex ? "Recent"
+	private string CurrentViewKey => this.ManagementTabs.SelectedIndex == RecentTabIndex
+		? "Recent"
 		: this.ManagementTabs.SelectedIndex == ArtistsTabIndex ? "Artists" : "Songs";
 
 	private SongViewSort? CurrentViewSort => this.CurrentCustomTab switch
@@ -31,9 +33,11 @@ public partial class MainPage
 		_ => null,
 	};
 
-	private string? SongGrouping => this.ManagementTabs.SelectedIndex == ArtistsTabIndex ? "artist"
-		: this.CurrentCustomTab is CustomTabCatalogItem tab ? tab.GroupBy
-		: this.CurrentViewSort is null or { Field: "title", Descending: false } ? "title" : null;
+	private string? SongGrouping => this.ManagementTabs.SelectedIndex == ArtistsTabIndex
+		? "artist"
+		: this.CurrentCustomTab is CustomTabCatalogItem tab
+			? tab.GroupBy
+			: this.CurrentViewSort is null or { Field: "title", Descending: false } ? "title" : null;
 
 	#endregion
 
@@ -63,9 +67,11 @@ public partial class MainPage
 		=> await this.RunBookMutationAsync(async () =>
 		{
 			CustomTabCatalogItem? current = this.CurrentCustomTab;
-			string[] choices = current is null ? ["Sort View…", "New Tab…", "Search Help"]
-				: current.IsSupported ? ["New Tab…", "Edit Tab…", "Delete This Tab", "Search Help"]
-				: ["New Tab…", "Delete This Tab", "Search Help"];
+			string[] choices = current is null
+				? ["Sort View…", "New Tab…", "Search Help"]
+				: current.IsSupported
+					? ["New Tab…", "Edit Tab…", "Delete This Tab", "Search Help"]
+					: ["New Tab…", "Delete This Tab", "Search Help"];
 			string? action = await this.DisplayActionSheetAsync("Song Views", "Cancel", null, choices).ConfigureAwait(true);
 			if (action == "Sort View…")
 			{

@@ -170,9 +170,11 @@ public sealed class ChordDefinition
 		// UG suggests '-' as a separator for high frets: Cmaj7 x-x-10-12-12-12
 		// https://www.ultimate-guitar.com/contribution/help/rubric#iii3 (section D. Fingering)
 		// ChordPro "define" allows -1 for an unplayed string, but that would be ambiguous here with UG's '-' separator.
-		IEnumerable<string> parts = positions is null ? []
-			: positions.Contains('-') ? positions.Split('-')
-			: positions.Select(ch => ch.ToString());
+		IEnumerable<string> parts = positions is null
+			? []
+			: positions.Contains('-')
+				? positions.Split('-')
+				: positions.Select(ch => ch.ToString());
 		foreach (string part in parts)
 		{
 			if (byte.TryParse(part, out byte fret))

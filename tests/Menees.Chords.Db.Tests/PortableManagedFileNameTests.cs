@@ -43,7 +43,7 @@ public sealed class PortableManagedFileNameTests
 	{
 		Guid id = Guid.Parse("018f0000-0000-7000-8000-000000000002");
 		string first = PortableManagedFileName.Create(new string('a', 400), id, ".cho");
-		HashSet<string> occupied = new(PortableManagedFileName.Comparer) { first };
+		HashSet<string> occupied = [with(PortableManagedFileName.Comparer), first];
 
 		string second = PortableManagedFileName.ChooseAvailable(first, id, occupied.Contains);
 		occupied.Add(second);

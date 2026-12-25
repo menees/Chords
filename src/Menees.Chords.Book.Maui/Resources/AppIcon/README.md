@@ -51,7 +51,7 @@ The publisher validates that the copied ICO exists before acceptance mirroring.
 After a Windows build, verify the executable and copied ICO (no app launch):
 
 ```powershell
-pwsh -File eng/tests/Test-AppIcons.ps1 -Executable src/Menees.Chords.Book.Maui/bin/Release/net10.0-windows10.0.19041.0/win-x64/Menees.Chords.Book.Maui.exe
+pwsh -File eng/tests/Test-AppIcons.ps1 -Executable src/Menees.Chords.Book.Maui/bin/Release/net11.0-windows10.0.19041.0/win-x64/Menees.Chords.Book.Maui.exe
 ```
 
 This checks embedded resource bytes against the copied ICO and asks Windows to

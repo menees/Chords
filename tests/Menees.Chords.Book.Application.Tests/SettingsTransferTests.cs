@@ -139,8 +139,11 @@ public sealed class SettingsTransferTests
 		BookSettings settings = session.Database!.BookSettings;
 		settings.TitleTemplate = new string('\u4e00', 4096);
 		settings.SubtitleTemplate = new string('\u4e01', 4096);
-		settings.InputBindings = [.. Enumerable.Range(0, 32).Select(index =>
-			new PerformanceKeyBinding(new(new string((char)(0x4e00 + index), 64)), PerformanceCommand.NextSong))];
+		settings.InputBindings =
+		[
+			.. Enumerable.Range(0, 32).Select(index =>
+				new PerformanceKeyBinding(new(new string((char)(0x4e00 + index), 64)), PerformanceCommand.NextSong)),
+		];
 		SettingsTransferService transfer = new(session);
 		string json = transfer.Export();
 		json.Length.ShouldBeGreaterThan(65536);

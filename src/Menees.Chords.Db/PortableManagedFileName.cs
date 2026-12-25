@@ -24,6 +24,7 @@ public static class PortableManagedFileName
 	private const int BracketedGuidTextLength = 37;
 	private const int HighestNumberedDevice = 9;
 	private static readonly SearchValues<char> InvalidCharacters = SearchValues.Create("<>:\"/\\|?*");
+	private static readonly SearchValues<char> HexDigits = SearchValues.Create("0123456789abcdefABCDEF");
 	private static readonly HashSet<string> ReservedBaseNames = CreateReservedBaseNames();
 	private static readonly string[] ReservedCloudSuffixes =
 		["desktop.ini", "thumbs.db", ".ds_store", ".dropbox", ".dropbox.attr", ".tmp", ".nosync", ".icloud"];
@@ -135,7 +136,7 @@ public static class PortableManagedFileName
 			int space = caption.LastIndexOf(' ');
 			const int ShortTokenLength = 16, LongTokenLength = 32;
 			if (space > 0 && caption[(space + 1)..] is var token && token.Length is ShortTokenLength or LongTokenLength
-				&& token.IndexOfAnyExcept("0123456789abcdefABCDEF") < 0)
+				&& token.IndexOfAnyExcept(HexDigits) < 0)
 			{
 				result = string.Concat(caption[..space], suffix, Path.GetExtension(filename));
 			}
@@ -266,7 +267,7 @@ public static class PortableManagedFileName
 
 	private static HashSet<string> CreateReservedBaseNames()
 	{
-		HashSet<string> result = new(StringComparer.OrdinalIgnoreCase) { "CON", "PRN", "AUX", "NUL" };
+		HashSet<string> result = [with(StringComparer.OrdinalIgnoreCase), "CON", "PRN", "AUX", "NUL"];
 		for (int index = 0; index <= HighestNumberedDevice; index++)
 		{
 			result.Add("COM" + index.ToString(CultureInfo.InvariantCulture));

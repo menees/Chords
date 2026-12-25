@@ -47,8 +47,11 @@ try
     {
         throw 'The default resource language must be included in the supported resource languages.'
     }
+    # Windows App SDK 2 ships two runtime assemblies whose names also match the satellite suffix.
+    $runtimeAssemblies = @('Microsoft.Windows.ApplicationModel.Resources.dll', 'Microsoft.Windows.Workloads.Resources.dll')
     foreach ($resource in $publishedFiles | Where-Object { $_.Extension -eq '.mui' -or $_.Name.EndsWith('.resources.dll') })
     {
+        if ($resource.DirectoryName -eq $outputPath -and $resource.Name -in $runtimeAssemblies) { continue }
         if ($supportedLanguages -notcontains $resource.Directory.Name)
         {
             throw "Published resource has an unsupported language: $($resource.FullName)"

@@ -28,6 +28,7 @@ Running `.\Menees.Chords.Cli.exe convert` with that input produces this output i
 ## Library
 The `Menees.Chords.dll` .NET library is the main focus of this repo, and it contains all of the parsing, transforming, 
 and formatting objects. It can be reused in any application targeting .NET 10.0 or later.
+The web app, ChordBook, command-line tools, supporting projects, and tests target .NET 11.0.
 <!-- DOTNET_VERSION: Document correct targets in readme. -->
 
 ### Code Example

@@ -94,12 +94,17 @@ public sealed partial class BookApplicationSession
 			(database, now) =>
 			{
 				Song song = database.Songs.Single(item => item.Id == songId);
-				song.MetronomeOverride = settings is null ? null : new()
+				song.MetronomeOverride = null;
+				if (settings is not null)
 				{
-					BeatsPerMinute = settings.BeatsPerMinute, BeatsPerMeasure = settings.BeatsPerMeasure, BeatUnit = settings.BeatUnit,
-					Subdivision = settings.Subdivision, Sound = settings.Sound, Volume = settings.Volume,
-					AccentFirstBeat = settings.AccentFirstBeat, AudioEnabled = settings.AudioEnabled, VisualEnabled = settings.VisualEnabled,
-				};
+					song.MetronomeOverride = new()
+					{
+						BeatsPerMinute = settings.BeatsPerMinute, BeatsPerMeasure = settings.BeatsPerMeasure, BeatUnit = settings.BeatUnit,
+						Subdivision = settings.Subdivision, Sound = settings.Sound, Volume = settings.Volume,
+						AccentFirstBeat = settings.AccentFirstBeat, AudioEnabled = settings.AudioEnabled, VisualEnabled = settings.VisualEnabled,
+					};
+				}
+
 				song.Revision = NextRevision(song.Revision, deviceId, now);
 			},
 			deviceId,

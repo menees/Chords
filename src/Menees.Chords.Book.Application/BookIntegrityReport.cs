@@ -46,7 +46,8 @@ public static class BookIntegrityReport
 					text.AppendLine($"Song: {song.Title}" + (song.Artists.Count > 0 ? $" — {string.Join(", ", song.Artists)}" : string.Empty));
 				}
 
-				string kind = file.RecoveryVersion is not null ? "Recovery sheet"
+				string kind = file.RecoveryVersion is not null
+					? "Recovery sheet"
 					: file.IsArchived ? "Archived sheet" : "Current sheet";
 				text.AppendLine($"Sheet type: {kind}");
 			}

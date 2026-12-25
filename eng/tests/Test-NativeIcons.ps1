@@ -7,10 +7,12 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'NativeIconsSmoke.cs') -Destinat
 $source = [Security.SecurityElement]::Escape((Join-Path $repo 'src/Menees.Chords.Book.Maui/Platforms/Windows/FluentIconSource.cs'))
 $icons = [Security.SecurityElement]::Escape((Join-Path $repo 'src/Menees.Chords.Book.Maui/Resources/Fluent/*.svg'))
 $customIcons = [Security.SecurityElement]::Escape((Join-Path $repo 'src/Menees.Chords.Book.Maui/Resources/Icons/*.svg'))
+[xml]$packages = Get-Content -LiteralPath (Join-Path $repo 'Directory.Packages.props')
+$mauiVersion = ($packages.Project.ItemGroup.PackageVersion | Where-Object Include -eq 'Microsoft.Maui.Controls').Version
 $project = @"
 <Project Sdk="Microsoft.NET.Sdk">
-<PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net10.0-windows10.0.19041.0</TargetFramework><UseWinUI>true</UseWinUI><UseMaui>true</UseMaui><WindowsPackageType>None</WindowsPackageType><RuntimeIdentifier>win-x64</RuntimeIdentifier><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><AppxGeneratePriEnabled>false</AppxGeneratePriEnabled><AppxGeneratePrisForPortableLibrariesEnabled>false</AppxGeneratePrisForPortableLibrariesEnabled></PropertyGroup>
-<ItemGroup><PackageReference Include="Microsoft.Maui.Controls" Version="10.0.20" /><Compile Include="$source" /><EmbeddedResource Include="$icons"><LogicalName>Menees.Chords.Book.Maui.Resources.Fluent.%(Filename)%(Extension)</LogicalName></EmbeddedResource><EmbeddedResource Include="$customIcons"><LogicalName>Menees.Chords.Book.Maui.Resources.Icons.%(Filename)%(Extension)</LogicalName></EmbeddedResource></ItemGroup>
+<PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net11.0-windows10.0.19041.0</TargetFramework><UseWinUI>true</UseWinUI><UseMaui>true</UseMaui><WindowsPackageType>None</WindowsPackageType><RuntimeIdentifier>win-x64</RuntimeIdentifier><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><AppxGeneratePriEnabled>false</AppxGeneratePriEnabled><AppxGeneratePrisForPortableLibrariesEnabled>false</AppxGeneratePrisForPortableLibrariesEnabled></PropertyGroup>
+<ItemGroup><PackageReference Include="Microsoft.Maui.Controls" Version="$mauiVersion" /><Compile Include="$source" /><EmbeddedResource Include="$icons"><LogicalName>Menees.Chords.Book.Maui.Resources.Fluent.%(Filename)%(Extension)</LogicalName></EmbeddedResource><EmbeddedResource Include="$customIcons"><LogicalName>Menees.Chords.Book.Maui.Resources.Icons.%(Filename)%(Extension)</LogicalName></EmbeddedResource></ItemGroup>
 </Project>
 "@
 [IO.File]::WriteAllText((Join-Path $fixture 'Smoke.csproj'), $project)

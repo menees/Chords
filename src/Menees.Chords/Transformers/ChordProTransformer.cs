@@ -88,7 +88,7 @@ public class ChordProTransformer : DocumentTransformer
 	/// <returns>The transformed output entries.</returns>
 	protected virtual IReadOnlyList<Entry> TransformEntries(IReadOnlyList<Entry> input)
 	{
-		List<Entry> output = new(input.Count);
+		List<Entry> output = [with(input.Count)];
 		ChordProDirectiveLine? pendingEnd = null;
 
 		foreach (Entry entry in input)
@@ -226,7 +226,7 @@ public class ChordProTransformer : DocumentTransformer
 	private List<Entry> GroupByEnvironment<T>(IReadOnlyList<Entry> input, string suffix)
 		where T : Entry
 	{
-		List<Entry> result = new(input.Count);
+		List<Entry> result = [with(input.Count)];
 
 		Environment environment = Environment.None;
 		foreach (Entry entry in input)

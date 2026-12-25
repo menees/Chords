@@ -5,7 +5,7 @@ namespace Menees.Chords.Book.Maui;
 
 public sealed partial class BookSession
 {
-	private readonly Dictionary<string, SongViewSort?> viewSorts = new(StringComparer.Ordinal);
+	private readonly Dictionary<string, SongViewSort?> viewSorts = [with(StringComparer.Ordinal)];
 	private Guid? viewSortBookId;
 
 	public SongViewSort? GetViewSort(string view)

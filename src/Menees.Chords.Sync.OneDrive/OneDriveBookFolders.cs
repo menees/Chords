@@ -33,7 +33,7 @@ public sealed class OneDriveBookFolders : IDisposable
 		string root = await this.GetRootAsync(cancellationToken).ConfigureAwait(false);
 		Uri? next = Graph("me/drive/items/" + Escape(root) + "/children?$select=id,name,folder");
 		Dictionary<Guid, string> result = [];
-		HashSet<string> pages = new(StringComparer.Ordinal);
+		HashSet<string> pages = [with(StringComparer.Ordinal)];
 		while (next is not null)
 		{
 			if (!pages.Add(next.AbsoluteUri))

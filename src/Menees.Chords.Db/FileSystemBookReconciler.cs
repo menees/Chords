@@ -32,8 +32,11 @@ internal sealed class FileSystemBookReconciler
 		Dictionary<Guid, List<string>> observed = EnumerateFiles(directory, token);
 
 		HashSet<Guid> tracked = [.. database.SongFiles.Select(file => file.Id)];
-		List<ExternalBookProblem> problems = [.. observed.Where(pair => !tracked.Contains(pair.Key)).SelectMany(
-			pair => pair.Value.Select(name => new ExternalBookProblem(name, "Unaccepted external import candidate. Import explicitly to add it.")))];
+		List<ExternalBookProblem> problems =
+		[
+			.. observed.Where(pair => !tracked.Contains(pair.Key)).SelectMany(
+				pair => pair.Value.Select(name => new ExternalBookProblem(name, "Unaccepted external import candidate. Import explicitly to add it."))),
+		];
 		List<BookReconcileChange> changes = [];
 		List<ReconciledFileObservation> observations = [];
 		Dictionary<Guid, SongFileAnalysis> analyses = [];
@@ -43,7 +46,8 @@ internal sealed class FileSystemBookReconciler
 			token.ThrowIfCancellationRequested();
 			if (!observed.TryGetValue(file.Id, out List<string>? names) || names.Count != 1)
 			{
-				string message = names?.Count > 1 ? "Multiple files have this sheet ID; resolve the duplicate names first."
+				string message = names?.Count > 1
+					? "Multiple files have this sheet ID; resolve the duplicate names first."
 					: "Managed file is missing; no deletion was inferred.";
 				problems.Add(new(file.RelativePath, message));
 				continue;

@@ -19,8 +19,14 @@ public sealed record SongFileAnalysis
 	public required string Title { get; init; }
 
 	/// <summary>Gets the source title when supplied, without the filename fallback.</summary>
-	public string? AuthoredTitle => (this.Metadata.ContainsKey("title") || this.Metadata.ContainsKey("t"))
-		&& !string.IsNullOrWhiteSpace(this.Title) ? this.Title : null;
+	public string? AuthoredTitle
+	{
+		get
+		{
+			bool hasTitle = this.Metadata.ContainsKey("title") || this.Metadata.ContainsKey("t");
+			return hasTitle && !string.IsNullOrWhiteSpace(this.Title) ? this.Title : null;
+		}
+	}
 
 	/// <summary>Gets the parsed artist names.</summary>
 	public IReadOnlyList<string> Artists { get; init; } = [];

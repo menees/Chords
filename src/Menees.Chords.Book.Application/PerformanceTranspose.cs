@@ -29,9 +29,11 @@ internal static class PerformanceTranspose
 	}
 
 	public static AccidentalPreference ResolveSpelling(Key key, AccidentalPreference preference)
-		=> preference != AccidentalPreference.Default ? preference
-			: key.Root.Length > 1 && key.Root[1] == 'b' ? AccidentalPreference.Flats
-			: key.Root.Contains('#') ? AccidentalPreference.Sharps : AccidentalPreference.Default;
+		=> preference != AccidentalPreference.Default
+			? preference
+			: key.Root.Length > 1 && key.Root[1] == 'b'
+				? AccidentalPreference.Flats
+				: key.Root.Contains('#') ? AccidentalPreference.Sharps : AccidentalPreference.Default;
 
 	public static int GetSourceSoundingOffset(Document document, int? catalogCapo, CapoBehavior catalogBehavior)
 	{
@@ -44,7 +46,8 @@ internal static class PerformanceTranspose
 	}
 
 	public static Document Transform(Document document, Key key, int chordTranspose, int keyTranspose, AccidentalPreference spelling)
-		=> chordTranspose == 0 && keyTranspose == 0 && spelling == AccidentalPreference.Default ? document
+		=> chordTranspose == 0 && keyTranspose == 0 && spelling == AccidentalPreference.Default
+			? document
 			: new TransposeTransformer(document, checked((sbyte)chordTranspose), key, spelling)
 			{
 				KeyHalfSteps = checked((sbyte)keyTranspose),

@@ -101,7 +101,8 @@ internal sealed class ChordDocumentTransformer
 		ChordLine chords = (ChordLine)this.Transform(pair.Chords);
 		LyricLine lyrics = (LyricLine)this.Transform(pair.Lyrics);
 		return ReferenceEquals(chords, pair.Chords) && ReferenceEquals(lyrics, pair.Lyrics)
-			? pair : new ChordLyricPair(chords, lyrics);
+			? pair
+			: new ChordLyricPair(chords, lyrics);
 	}
 
 	private Section Transform(Section section)
@@ -132,8 +133,12 @@ internal sealed class ChordDocumentTransformer
 
 	private Entry TransformSegments(SegmentedEntry line, Func<IReadOnlyList<TextSegment>, Entry> create)
 	{
-		IReadOnlyList<TextSegment> segments = [.. line.Segments.Select(segment => segment is ChordSegment chord
-			? chord.ChangeChord(value => this.changeChord(value, this.currentKey)) : segment)];
+		IReadOnlyList<TextSegment> segments =
+		[
+			.. line.Segments.Select(segment => segment is ChordSegment chord
+				? chord.ChangeChord(value => this.changeChord(value, this.currentKey))
+				: segment),
+		];
 		return segments.SequenceEqual(line.Segments) ? line : create(segments);
 	}
 
@@ -154,7 +159,8 @@ internal sealed class ChordDocumentTransformer
 			{
 				ChordProDirectiveLine directive = (ChordProDirectiveLine)entry;
 				string argument = directive.LongName.Equals("meta", ChordParser.Comparison)
-					? $"key {changed.Name}" : changed.Name;
+					? $"key {changed.Name}"
+					: changed.Name;
 				result = changed.Equals(key) ? entry : ChordProDirectiveLine.Create(directive.QualifiedName, argument);
 			}
 		}
@@ -178,7 +184,8 @@ internal sealed class ChordDocumentTransformer
 				&& Chord.TryParse(argument.Substring(1, argument.Length - 2), out Chord? chord))
 			{
 				Chord changed = this.changeChord(chord, this.currentKey);
-				result = ReferenceEquals(changed, chord) ? directive
+				result = ReferenceEquals(changed, chord)
+					? directive
 					: ChordProDirectiveLine.Create(directive.QualifiedName, $"[{changed.Name}]");
 			}
 		}

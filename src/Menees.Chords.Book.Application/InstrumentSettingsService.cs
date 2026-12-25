@@ -28,8 +28,11 @@ public sealed class InstrumentSettingsService
 	public IReadOnlyList<InstrumentProfileInfo> GetProfiles()
 	{
 		ChordDatabase database = this.GetDatabase();
-		return [.. database.InstrumentProfiles.OrderBy(profile => profile.Name, StringComparer.CurrentCultureIgnoreCase)
-			.Select(profile => Describe(database.Id, profile))];
+		return
+		[
+			.. database.InstrumentProfiles.OrderBy(profile => profile.Name, StringComparer.CurrentCultureIgnoreCase)
+				.Select(profile => Describe(database.Id, profile)),
+		];
 	}
 
 	/// <summary>Adds initial choices without recreating deliberately deleted profiles or touching sheet assets.</summary>
@@ -41,8 +44,11 @@ public sealed class InstrumentSettingsService
 			await this.session.MutateMetadataAsync(
 				(database, now) =>
 				{
-					HashSet<Guid> deleted = [.. database.Tombstones
-						.Where(item => item.EntityType == nameof(InstrumentProfile)).Select(item => item.EntityId)];
+					HashSet<Guid> deleted =
+					[
+						.. database.Tombstones
+							.Where(item => item.EntityType == nameof(InstrumentProfile)).Select(item => item.EntityId),
+					];
 					foreach ((Guid id, string name) in StandardInstruments.All)
 					{
 						if (!deleted.Contains(id) && !database.InstrumentProfiles.Any(profile => profile.Id == id
@@ -70,10 +76,13 @@ public sealed class InstrumentSettingsService
 	public IReadOnlyList<InstrumentProfileInfo> GetAssignedProfiles(Guid songId, Guid? entryInstrument = null)
 	{
 		ChordDatabase database = this.GetDatabase();
-		return [.. database.InstrumentProfiles
-			.Where(profile => profile.Id == entryInstrument || this.session.GetInstrumentSetting(songId, profile.Id) is not null)
-			.OrderBy(profile => profile.Name, StringComparer.CurrentCultureIgnoreCase)
-			.Select(profile => Describe(database.Id, profile))];
+		return
+		[
+			.. database.InstrumentProfiles
+				.Where(profile => profile.Id == entryInstrument || this.session.GetInstrumentSetting(songId, profile.Id) is not null)
+				.OrderBy(profile => profile.Name, StringComparer.CurrentCultureIgnoreCase)
+				.Select(profile => Describe(database.Id, profile)),
+		];
 	}
 
 	/// <summary>Uses a selected assigned instrument, the assigned book default, or the first assigned instrument.</summary>
@@ -94,7 +103,8 @@ public sealed class InstrumentSettingsService
 		if (firstAssigned is not null && !(result is Guid selected && this.session.GetInstrumentSetting(songId, selected) is not null))
 		{
 			result = database.BookSettings.DefaultInstrumentId is Guid bookDefault && this.session.GetInstrumentSetting(songId, bookDefault) is not null
-				? bookDefault : firstAssigned.Id;
+				? bookDefault
+				: firstAssigned.Id;
 		}
 
 		return result;
@@ -254,7 +264,8 @@ public sealed class InstrumentSettingsService
 		CancellationToken cancellationToken = default)
 	{
 		SetlistEntrySettings? entry = clearEntryInstrumentId.HasValue && updates.Any(item => item.Original.InstrumentId == clearEntryInstrumentId)
-			? clearEntryTranspose : null;
+			? clearEntryTranspose
+			: null;
 		if (entry is not null && !updates.Any(item => item.Original.InstrumentId == clearEntryInstrumentId && item.Original.SongId == entry.SongId))
 		{
 			throw new InvalidOperationException("The setlist entry belongs to a different song.");
@@ -354,8 +365,11 @@ public sealed class InstrumentSettingsService
 				&& HasBuiltInRaiseDefault(profile));
 
 	internal static AccidentalPreference ParseSpelling(string? value)
-		=> value is null ? AccidentalPreference.Default : Enum.TryParse(value, out AccidentalPreference result) && Enum.IsDefined(result)
-			? result : throw new InvalidOperationException("This song uses an unsupported chord-spelling preference.");
+		=> value is null
+			? AccidentalPreference.Default
+			: Enum.TryParse(value, out AccidentalPreference result) && Enum.IsDefined(result)
+				? result
+				: throw new InvalidOperationException("This song uses an unsupported chord-spelling preference.");
 
 	// The reference capo mode describes whether authored chords are already shapes (None),
 	// concert chords (Down), or chords to raise again (Up). Key metadata remains sounding pitch.
@@ -363,7 +377,8 @@ public sealed class InstrumentSettingsService
 	{
 		SongInstrumentSetting? reference = catalogCapo is null ? null : this.GetReferenceSetting(songId);
 		return reference is not null && (reference.PreferredSongFileId is null || reference.PreferredSongFileId == fileId)
-			? reference.CapoBehavior : CapoBehavior.DisplayOnly;
+			? reference.CapoBehavior
+			: CapoBehavior.DisplayOnly;
 	}
 
 	internal SongInstrumentOptions GetEffectiveOptions(Song song, InstrumentProfile profile)
@@ -462,7 +477,8 @@ public sealed class InstrumentSettingsService
 		{
 			int? capo = GetCatalogCapo(song);
 			SongInstrumentSetting? setting = this.GetReferenceSetting(song.Id, profile.Id);
-			reference ??= setting is null ? new(CapoFret: capo)
+			reference ??= setting is null
+				? new(CapoFret: capo)
 				: new(
 					setting.TransposeSemitones,
 					setting.CapoFret ?? capo,
@@ -485,7 +501,8 @@ public sealed class InstrumentSettingsService
 	}
 
 	private SongInstrumentOptions GetOptions(Song song, InstrumentProfile profile, SongInstrumentSetting? setting)
-		=> setting is null ? this.CreateNewAssignmentOptions(song, profile, null)
+		=> setting is null
+			? this.CreateNewAssignmentOptions(song, profile, null)
 			: new(
 				setting.TransposeSemitones,
 				setting.CapoFret,

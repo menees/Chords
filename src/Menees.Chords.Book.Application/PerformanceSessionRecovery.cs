@@ -58,7 +58,8 @@ public static class PerformanceSessionRecovery
 				}
 			}
 
-			int index = context.SetlistId.HasValue && cursor.EntryId is Guid entryId ? entries.IndexOf(entryId)
+			int index = context.SetlistId.HasValue && cursor.EntryId is Guid entryId
+				? entries.IndexOf(entryId)
 				: !context.SetlistId.HasValue && cursor.EntryId is null ? songs.IndexOf(cursor.SongId) : -1;
 			if (index >= 0 && songs[index] == cursor.SongId)
 			{

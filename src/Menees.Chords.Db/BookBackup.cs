@@ -219,7 +219,7 @@ public static class BookBackup
 
 	private static async Task<Dictionary<string, ZipArchiveEntry>> ReadAndValidateAsync(ZipArchive archive, CancellationToken cancellationToken)
 	{
-		Dictionary<string, ZipArchiveEntry> entries = new(StringComparer.Ordinal);
+		Dictionary<string, ZipArchiveEntry> entries = [with(StringComparer.Ordinal)];
 		foreach (ZipArchiveEntry entry in archive.Entries)
 		{
 			cancellationToken.ThrowIfCancellationRequested();

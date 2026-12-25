@@ -5,7 +5,7 @@ public sealed class BookMergeBase
 {
 	public Guid BookId { get; set; }
 
-	public Dictionary<string, string> Entities { get; set; } = new(StringComparer.Ordinal);
+	public Dictionary<string, string> Entities { get; set; } = [with(StringComparer.Ordinal)];
 
 	public Dictionary<Guid, string> FileHashes { get; set; } = [];
 }

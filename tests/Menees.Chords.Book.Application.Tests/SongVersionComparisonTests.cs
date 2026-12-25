@@ -128,31 +128,31 @@ public sealed class SongVersionComparisonTests
 		using FileStream lockedLeft = File.Open(this.PathFor(this.leftId), FileMode.Open, FileAccess.Read, FileShare.None);
 		using FileStream lockedRight = File.Open(this.PathFor(this.rightId), FileMode.Open, FileAccess.Read, FileShare.None);
 
-		var confirmation = comparison.GetConfirmation(choice);
+		(string title, string message, string accept) = comparison.GetConfirmation(choice);
 
 		comparison.Left.DisplayName.ShouldNotContain(this.leftId.ToString("D"));
 		comparison.Right.DisplayName.ShouldNotContain(this.rightId.ToString("D"));
-		confirmation.Message.ShouldNotContain("Preferences");
-		confirmation.Message.ShouldNotContain("retained");
+		message.ShouldNotContain("Preferences");
+		message.ShouldNotContain("retained");
 		if (choice == SongVersionChoice.KeepBoth)
 		{
-			confirmation.Title.ShouldBe("Keep Both Sheets?");
-			confirmation.Accept.ShouldBe("Keep Both");
-			confirmation.Message.ShouldContain("Neither sheet will be deleted.");
-			confirmation.Message.ShouldNotContain("instead");
+			title.ShouldBe("Keep Both Sheets?");
+			accept.ShouldBe("Keep Both");
+			message.ShouldContain("Neither sheet will be deleted.");
+			message.ShouldNotContain("instead");
 		}
 		else
 		{
 			bool keepLeft = choice == SongVersionChoice.KeepLeft;
 			string kept = keepLeft ? "left" : "right";
 			string deleted = keepLeft ? "right" : "left";
-			confirmation.Title.ShouldBe(keepLeft ? "Keep Left and Delete Right?" : "Keep Right and Delete Left?");
-			confirmation.Accept.ShouldBe(keepLeft ? "Keep Left" : "Keep Right");
-			confirmation.Message.ShouldContain($"permanently delete the {deleted} sheet");
-			confirmation.Message.ShouldContain($"Keep the {kept} sheet as this song's default sheet");
-			confirmation.Message.Contains("Setlist", StringComparison.Ordinal).ShouldBe(setlists);
-			confirmation.Message.Contains("instrument", StringComparison.OrdinalIgnoreCase).ShouldBe(instruments);
-			confirmation.Message.Contains($"will use the {kept} sheet instead", StringComparison.Ordinal).ShouldBe(setlists || instruments);
+			title.ShouldBe(keepLeft ? "Keep Left and Delete Right?" : "Keep Right and Delete Left?");
+			accept.ShouldBe(keepLeft ? "Keep Left" : "Keep Right");
+			message.ShouldContain($"permanently delete the {deleted} sheet");
+			message.ShouldContain($"Keep the {kept} sheet as this song's default sheet");
+			message.Contains("Setlist", StringComparison.Ordinal).ShouldBe(setlists);
+			message.Contains("instrument", StringComparison.OrdinalIgnoreCase).ShouldBe(instruments);
+			message.Contains($"will use the {kept} sheet instead", StringComparison.Ordinal).ShouldBe(setlists || instruments);
 		}
 
 		(await this.store.ReadDatabaseJsonAsync(this.location, token)).ShouldBe(captured);

@@ -11,11 +11,12 @@ public sealed class CssFontFamily : IEquatable<CssFontFamily>, IParsable<CssFont
 {
 	#region Private Data Members
 
-	private static readonly HashSet<string> GenericFamilies = new(StringComparer.OrdinalIgnoreCase)
-	{
+	private static readonly HashSet<string> GenericFamilies =
+	[
+		with(StringComparer.OrdinalIgnoreCase),
 		"cursive", "emoji", "fangsong", "fantasy", "math", "monospace", "sans-serif", "serif", "system-ui",
 		"ui-monospace", "ui-rounded", "ui-sans-serif", "ui-serif",
-	};
+	];
 
 	private readonly string value;
 
@@ -76,10 +77,10 @@ public sealed class CssFontFamily : IEquatable<CssFontFamily>, IParsable<CssFont
 			: throw new FormatException($"'{value}' is not a supported CSS font-family value.");
 
 	/// <inheritdoc/>
-	public static CssFontFamily Parse(string value, IFormatProvider? provider) => Parse(value);
+	public static CssFontFamily Parse(string s, IFormatProvider? provider) => Parse(s);
 
 	/// <inheritdoc/>
-	public static CssFontFamily Parse(ReadOnlySpan<char> value, IFormatProvider? provider) => Parse(value.ToString());
+	public static CssFontFamily Parse(ReadOnlySpan<char> s, IFormatProvider? provider) => Parse(s.ToString());
 
 	/// <inheritdoc/>
 	public static CssFontFamily Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider? provider)
@@ -105,21 +106,21 @@ public sealed class CssFontFamily : IEquatable<CssFontFamily>, IParsable<CssFont
 
 	/// <inheritdoc/>
 	public static bool TryParse(
-		string? value,
+		string? s,
 		IFormatProvider? provider,
 		[System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out CssFontFamily result)
 	{
-		bool success = TryParse(value, out CssFontFamily? parsed);
+		bool success = TryParse(s, out CssFontFamily? parsed);
 		result = parsed!;
 		return success;
 	}
 
 	/// <inheritdoc/>
 	public static bool TryParse(
-		ReadOnlySpan<char> value,
+		ReadOnlySpan<char> s,
 		IFormatProvider? provider,
 		[System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out CssFontFamily result)
-		=> TryParse(value.ToString(), provider, out result);
+		=> TryParse(s.ToString(), provider, out result);
 
 	/// <inheritdoc/>
 	public static bool TryParse(

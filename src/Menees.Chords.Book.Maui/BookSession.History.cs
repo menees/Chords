@@ -6,6 +6,8 @@ namespace Menees.Chords.Book.Maui;
 
 public sealed partial class BookSession
 {
+	private readonly JsonSerializerOptions historyJson = new();
+	private bool historyNeedsUpgrade;
 	private Guid? historyBookId;
 	private RecentSongHistory history = new();
 
@@ -70,11 +72,9 @@ public sealed partial class BookSession
 					string preference = "ChordBook.SongAccessTimes." + bookId.ToString("D");
 					if (Preferences.Default.Get<string?>(preference, null) is string dates)
 					{
-						bool upgraded = false;
-						JsonSerializerOptions options = new();
-						options.Converters.Add(new OffsetDateTimeJsonConverter(() => upgraded = true));
-						accessed = JsonSerializer.Deserialize<Dictionary<Guid, DateTimeOffset>>(dates, options);
-						if (upgraded)
+						this.historyNeedsUpgrade = false;
+						accessed = JsonSerializer.Deserialize<Dictionary<Guid, DateTimeOffset>>(dates, this.historyJson);
+						if (this.historyNeedsUpgrade)
 						{
 							Preferences.Default.Set(preference, JsonSerializer.Serialize(accessed));
 						}

@@ -22,7 +22,7 @@ internal sealed partial class AppEditorOptionsPage : OptionsGroupPage
 	private readonly string bookDefaultNotation;
 	private readonly Picker theme = new();
 	private readonly CheckBox longNames = new();
-	private readonly Dictionary<string, CheckBox> notations = new(StringComparer.Ordinal);
+	private readonly Dictionary<string, CheckBox> notations = [with(StringComparer.Ordinal)];
 	private AppTheme savedTheme;
 	private bool savedLongNames;
 
@@ -139,7 +139,8 @@ internal sealed partial class AppEditorOptionsPage : OptionsGroupPage
 
 	private IEnumerable<string> ReadEnabledNotations()
 		=> this.notations.Where(entry => entry.Key == this.bookDefaultNotation
-			? this.session.EnabledNotations.Contains(entry.Key) : entry.Value.IsChecked).Select(entry => entry.Key);
+			? this.session.EnabledNotations.Contains(entry.Key)
+			: entry.Value.IsChecked).Select(entry => entry.Key);
 
 	#endregion
 }

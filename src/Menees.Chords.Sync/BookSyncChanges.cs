@@ -40,20 +40,24 @@ public sealed class BookSyncChanges
 
 		this.UploadedSheets = uploads.AsReadOnly();
 		this.DownloadedSheets = downloads.AsReadOnly();
-		this.UploadedSetlists = document.Direction == SyncDirection.UpdateThisDevice ? []
+		this.UploadedSetlists = document.Direction == SyncDirection.UpdateThisDevice
+			? []
 			: ChangedSetlists(target.Setlists, cloud?.Setlists ?? []);
 		this.DownloadedSetlists = ChangedSetlists(target.Setlists, local.Setlists);
 		List<SongInstrumentSetting>? changedIds = document.Direction == SyncDirection.TwoWay ? [] : null;
 		ChordDatabase cloudTarget = document.GetCloudTargetDatabase();
-		this.UploadedInstruments = document.Direction == SyncDirection.UpdateThisDevice ? []
+		this.UploadedInstruments = document.Direction == SyncDirection.UpdateThisDevice
+			? []
 			: ChangedInstruments(cloudTarget, cloud, songs, this.UploadedSetlists, changedIds);
 		this.DownloadedInstruments = ChangedInstruments(target, local, songs, this.DownloadedSetlists, changedIds);
 		this.ConsolidatedAssignments = changedIds is { Count: > 0 } && cloud is not null
-			? DescribeConsolidatedAssignments(changedIds, target, local, cloud, songs) : [];
+			? DescribeConsolidatedAssignments(changedIds, target, local, cloud, songs)
+			: [];
 		HashSet<Guid> retained = [.. target.Setlists.Select(list => list.Id)];
 		this.RemovedLocalSetlists = Array.AsReadOnly(local.Setlists.Where(list => !retained.Contains(list.Id))
 			.Select(list => new SyncSetlistDetail(list.Id, list.Name)).ToArray());
-		this.RemovedCloudSetlists = document.Direction == SyncDirection.UpdateThisDevice || cloud is null ? []
+		this.RemovedCloudSetlists = document.Direction == SyncDirection.UpdateThisDevice || cloud is null
+			? []
 			: Array.AsReadOnly(cloud.Setlists.Where(list => !retained.Contains(list.Id))
 				.Select(list => new SyncSetlistDetail(list.Id, list.Name)).ToArray());
 	}
@@ -137,7 +141,8 @@ public sealed class BookSyncChanges
 		}
 
 		string kind = file.RecoveryVersion is not null
-			? "Recovery version" : file.IsArchived ? "Archived sheet" : "Current sheet";
+			? "Recovery version"
+			: file.IsArchived ? "Archived sheet" : "Current sheet";
 		return new(file.Id, song.Id, song.Title, capturedArtists, SheetName(file), kind);
 	}
 

@@ -308,9 +308,12 @@ public class HtmlFormatterTests
 	{
 		const string Xml = "<song><title>Test</title><lyrics>[P1]\n.C / G\n (IN__TRO)\n[P2]\n.C / G\n (OU__TRO)</lyrics></song>";
 		Document transformed = new ChordProTransformer(Document.Parse(Xml)).Transform().Document;
-		IReadOnlyList<ChordProDirectiveLine> comments = [.. DocumentTransformer.Flatten(transformed.Entries)
-			.OfType<ChordProDirectiveLine>()
-			.Where(directive => directive.LongName == "comment")];
+		IReadOnlyList<ChordProDirectiveLine> comments =
+		[
+			.. DocumentTransformer.Flatten(transformed.Entries)
+				.OfType<ChordProDirectiveLine>()
+				.Where(directive => directive.LongName == "comment"),
+		];
 		XDocument html = new HtmlFormatter(transformed).ToXDocument();
 
 		comments.Select(comment => comment.Argument).ShouldBe(["IN__TRO", "OU__TRO"]);
@@ -604,10 +607,18 @@ public class HtmlFormatterTests
 		XDocument html = new HtmlFormatter(document).ToXDocument();
 		XElement image = html.Descendants().Single(element => element.Name.LocalName == "svg");
 		XElement[] frets = [.. GetClassElements(image, "diagram-fret")];
-		double[] tops = [.. frets.Select(fret => fret.Name.LocalName == "rect"
-			? (double)fret.Attribute("y")! : (double)fret.Attribute("y1")! - 0.5)];
-		double[] bottoms = [.. frets.Select((fret, index) => fret.Name.LocalName == "rect"
-			? tops[index] + (double)fret.Attribute("height")! : tops[index] + 1)];
+		double[] tops =
+		[
+			.. frets.Select(fret => fret.Name.LocalName == "rect"
+				? (double)fret.Attribute("y")!
+				: (double)fret.Attribute("y1")! - 0.5),
+		];
+		double[] bottoms =
+		[
+			.. frets.Select((fret, index) => fret.Name.LocalName == "rect"
+				? tops[index] + (double)fret.Attribute("height")!
+				: tops[index] + 1),
+		];
 
 		frets.Length.ShouldBe(6);
 		Enumerable.Range(1, frets.Length - 1).Select(index => tops[index] - bottoms[index - 1])
@@ -760,7 +771,7 @@ public class HtmlFormatterTests
 	[TestMethod]
 	public void GenerateSampleFilesTest()
 	{
-		const string TargetFramework = "net10.0";
+		const string TargetFramework = "net11.0";
 		string outputDirectory = Path.Combine(
 			Path.GetTempPath(),
 			"TestResults",

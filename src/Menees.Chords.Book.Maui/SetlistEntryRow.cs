@@ -8,7 +8,8 @@ public sealed partial class SetlistEntryRow : INotifyPropertyChanged
 	{
 		this.EntryId = entryId;
 		this.Details = details.Length == 0 || song.Indicators.Length == 0
-			? song.Indicators + details : $"{song.Indicators} · {details}";
+			? song.Indicators + details
+			: $"{song.Indicators} · {details}";
 		this.Song = song;
 		this.Position = position;
 		this.IsEditing = isEditing;

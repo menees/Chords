@@ -47,6 +47,8 @@ $applicationXaml = '<maui:MauiWinUIApplication x:Class="SetlistSmoke.SmokeWindow
 [xml]$packages = Get-Content -LiteralPath (Join-Path $repoDirectory 'Directory.Packages.props')
 $mauiVersion = ($packages.Project.ItemGroup.PackageVersion | Where-Object Include -eq 'Microsoft.Maui.Controls').Version
 $project = [Security.SecurityElement]::Escape((Join-Path $repoDirectory 'src/Menees.Chords.Book.Maui/Menees.Chords.Book.Maui.csproj'))
+[xml]$appProject = Get-Content -LiteralPath (Join-Path $repoDirectory 'src/Menees.Chords.Book.Maui/Menees.Chords.Book.Maui.csproj')
+$collectionHandler = $appProject.Project.PropertyGroup.UseWindowsCollectionView2Handler
 $selfContainedWindows = if ($PackageBrowseBenchmark) { '<WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>' } else { '' }
 # The fixture owns Windows App SDK deployment. The app project is loaded as a library.
 $referenceOptions = if ($PackageBrowseBenchmark) {
@@ -54,7 +56,7 @@ $referenceOptions = if ($PackageBrowseBenchmark) {
 } else { '' }
 $projectText = @"
 <Project Sdk="Microsoft.NET.Sdk">
-<PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net10.0-windows10.0.19041.0</TargetFramework><UseWinUI>true</UseWinUI><UseMaui>true</UseMaui><WindowsPackageType>None</WindowsPackageType><RuntimeIdentifier>$RuntimeIdentifier</RuntimeIdentifier><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><DefineConstants>DISABLE_XAML_GENERATED_MAIN</DefineConstants><DefaultLanguage>en-US</DefaultLanguage><SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>$selfContainedWindows</PropertyGroup>
+<PropertyGroup><OutputType>WinExe</OutputType><TargetFramework>net11.0-windows10.0.19041.0</TargetFramework><UseWinUI>true</UseWinUI><UseMaui>true</UseMaui><UseWindowsCollectionView2Handler>$collectionHandler</UseWindowsCollectionView2Handler><WindowsPackageType>None</WindowsPackageType><RuntimeIdentifier>$RuntimeIdentifier</RuntimeIdentifier><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><DefineConstants>DISABLE_XAML_GENERATED_MAIN</DefineConstants><DefaultLanguage>en-US</DefaultLanguage><SatelliteResourceLanguages>en-US</SatelliteResourceLanguages>$selfContainedWindows</PropertyGroup>
 <ItemGroup><Page Remove="SmokeApp.xaml;SmokeMauiApp.xaml" /><MauiXaml Remove="SmokeApp.xaml" /><ApplicationDefinition Include="SmokeApp.xaml" /><PackageReference Include="Microsoft.Maui.Controls" Version="$mauiVersion" /><ProjectReference Include="$project"$referenceOptions /></ItemGroup>
 </Project>
 "@

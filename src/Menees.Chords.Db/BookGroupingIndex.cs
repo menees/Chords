@@ -14,7 +14,7 @@ public sealed class BookGroupingIndex
 	#region Private Data
 
 	private readonly Dictionary<Guid, Song> songs;
-	private readonly Dictionary<string, Dictionary<Guid, string[]>> values = new(StringComparer.Ordinal);
+	private readonly Dictionary<string, Dictionary<Guid, string[]>> values = [with(StringComparer.Ordinal)];
 
 	#endregion
 
@@ -60,7 +60,7 @@ public sealed class BookGroupingIndex
 			throw new ArgumentException("Choose a supported catalog grouping field.", nameof(field));
 		}
 
-		Dictionary<string, List<Guid>> groups = new(StringComparer.OrdinalIgnoreCase);
+		Dictionary<string, List<Guid>> groups = [with(StringComparer.OrdinalIgnoreCase)];
 		foreach (Guid id in songIds.Distinct())
 		{
 			string[] entries = this.GetValues(id, field);
@@ -78,11 +78,15 @@ public sealed class BookGroupingIndex
 		}
 
 		bool numeric = field is "tempo" or "year" or "capo";
-		return [.. groups.OrderBy(pair => pair.Key.Length == 0 ? 1 : 0)
-			.ThenBy(pair => numeric && decimal.TryParse(pair.Key, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal value)
-				? value : decimal.MaxValue)
-			.ThenBy(pair => pair.Key, StringComparer.CurrentCultureIgnoreCase)
-			.Select(pair => new BookSongGroup(pair.Key.Length == 0 ? "Unspecified" : pair.Key, pair.Value.AsReadOnly()))];
+		return
+		[
+			.. groups.OrderBy(pair => pair.Key.Length == 0 ? 1 : 0)
+				.ThenBy(pair => numeric && decimal.TryParse(pair.Key, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal value)
+					? value
+					: decimal.MaxValue)
+				.ThenBy(pair => pair.Key, StringComparer.CurrentCultureIgnoreCase)
+				.Select(pair => new BookSongGroup(pair.Key.Length == 0 ? "Unspecified" : pair.Key, pair.Value.AsReadOnly())),
+		];
 	}
 
 	/// <summary>Sorts distinct filtered songs by one field. Missing values stay last in either direction.</summary>
@@ -106,7 +110,8 @@ public sealed class BookGroupingIndex
 				"created" => SongDates.CreatedUtc(id),
 				"modified" => this.songs[id].Revision.ModifiedUtc == default ? null : this.songs[id].Revision.ModifiedUtc,
 				"accessed" => lastAccessedUtc is not null && lastAccessedUtc.TryGetValue(id, out DateTimeOffset accessed)
-					? accessed : this.songs[id].LastAccessedUtc,
+					? accessed
+					: this.songs[id].LastAccessedUtc,
 				_ => null,
 			};
 			SortEntry result;
@@ -148,7 +153,8 @@ public sealed class BookGroupingIndex
 
 	private static decimal Number(string value, bool numeric)
 		=> numeric && decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal number)
-			? number : decimal.MaxValue;
+			? number
+			: decimal.MaxValue;
 
 	private static string Normalize(string value, string field)
 	{
@@ -180,8 +186,11 @@ public sealed class BookGroupingIndex
 				"tag" => song.Tags,
 				_ => SongMetadata.GetValues(song, field),
 			};
-			entries = [.. source.Select(value => Normalize(value, field)).Where(value => value.Length > 0)
-				.Distinct(StringComparer.OrdinalIgnoreCase).DefaultIfEmpty(string.Empty)];
+			entries =
+			[
+				.. source.Select(value => Normalize(value, field)).Where(value => value.Length > 0)
+					.Distinct(StringComparer.OrdinalIgnoreCase).DefaultIfEmpty(string.Empty),
+			];
 			cached.Add(id, entries);
 		}
 

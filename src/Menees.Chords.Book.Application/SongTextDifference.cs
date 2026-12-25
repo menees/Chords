@@ -42,7 +42,7 @@ public static class SongTextDifference
 		TextDiff diff = new(HashType.Unique, ignoreCase: false, ignoreOuterWhiteSpace: false);
 		EditScript edits = diff.Execute(a.GetRange(prefix, lengthA), b.GetRange(prefix, lengthB));
 		cancellationToken.ThrowIfCancellationRequested();
-		List<SongDifferenceLine> rows = new(Math.Max(a.Count, b.Count));
+		List<SongDifferenceLine> rows = [with(Math.Max(a.Count, b.Count))];
 		int indexA = 0, indexB = 0;
 		foreach (Edit edit in edits)
 		{
@@ -68,8 +68,9 @@ public static class SongTextDifference
 		{
 			rows.Add(indexA < a.Count && indexB < b.Count
 				? new(SongDifferenceKind.Unchanged, indexA + 1, a[indexA++], indexB + 1, b[indexB++])
-				: indexA < a.Count ? new(SongDifferenceKind.Removed, indexA + 1, a[indexA++], null, null)
-				: new(SongDifferenceKind.Added, null, null, indexB + 1, b[indexB++]));
+				: indexA < a.Count
+					? new(SongDifferenceKind.Removed, indexA + 1, a[indexA++], null, null)
+					: new(SongDifferenceKind.Added, null, null, indexB + 1, b[indexB++]));
 		}
 
 		return rows.AsReadOnly();

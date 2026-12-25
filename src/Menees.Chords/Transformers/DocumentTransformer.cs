@@ -53,7 +53,7 @@ public abstract class DocumentTransformer
 	public static IReadOnlyList<Entry> Flatten(IReadOnlyList<Entry> entries, bool includeAnnotations = false)
 	{
 		Conditions.RequireNonNull(entries);
-		List<Entry> result = new(entries.Count);
+		List<Entry> result = [with(entries.Count)];
 		Flatten(entries, includeAnnotations, result);
 		return result;
 	}

@@ -73,7 +73,7 @@ public sealed partial class WindowsPicker : IWindowsPicker
 
 	#region Private Methods
 
-	private static IntPtr GetWindowHandle()
+	private static nint GetWindowHandle()
 	{
 		MauiWinUIWindow window = global::Microsoft.Maui.Controls.Application.Current?.Windows[0].Handler?.PlatformView as MauiWinUIWindow
 			?? throw new InvalidOperationException("The MAUI WinUI window is not available.");
@@ -89,16 +89,16 @@ public sealed partial class WindowsPicker : IWindowsPicker
 
 		// Shell parsing can block on filesystem providers. Initialize COM on the worker thread.
 		const uint Multithreaded = 0;
-		Marshal.ThrowExceptionForHR(CoInitializeEx(IntPtr.Zero, Multithreaded));
+		Marshal.ThrowExceptionForHR(CoInitializeEx(nint.Zero, Multithreaded));
 		try
 		{
-			Marshal.ThrowExceptionForHR(SHParseDisplayName(path, IntPtr.Zero, out IntPtr item, 0, IntPtr.Zero));
+			Marshal.ThrowExceptionForHR(SHParseDisplayName(path, nint.Zero, out nint item, 0, nint.Zero));
 			try
 			{
 				cancellationToken.ThrowIfCancellationRequested();
 
 				// A zero item count tells the shell to reveal this single item in its parent folder.
-				Marshal.ThrowExceptionForHR(SHOpenFolderAndSelectItems(item, 0, IntPtr.Zero, 0));
+				Marshal.ThrowExceptionForHR(SHOpenFolderAndSelectItems(item, 0, nint.Zero, 0));
 			}
 			finally
 			{
@@ -112,7 +112,7 @@ public sealed partial class WindowsPicker : IWindowsPicker
 	}
 
 	[LibraryImport("ole32.dll")]
-	private static partial int CoInitializeEx(IntPtr reserved, uint apartment);
+	private static partial int CoInitializeEx(nint reserved, uint apartment);
 
 	[LibraryImport("ole32.dll")]
 	private static partial void CoUninitialize();
@@ -121,7 +121,7 @@ public sealed partial class WindowsPicker : IWindowsPicker
 	private static partial int SHParseDisplayName(string name, IntPtr bind, out IntPtr item, uint attributes, IntPtr resultAttributes);
 
 	[LibraryImport("shell32.dll")]
-	private static partial int SHOpenFolderAndSelectItems(IntPtr parent, uint count, IntPtr items, uint flags);
+	private static partial int SHOpenFolderAndSelectItems(nint parent, uint count, nint items, uint flags);
 
 	#endregion
 }

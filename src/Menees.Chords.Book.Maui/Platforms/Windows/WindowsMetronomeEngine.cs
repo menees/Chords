@@ -45,7 +45,7 @@ public sealed partial class WindowsMetronomeEngine : IMetronomeEngine
 	[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 	internal partial interface IMemoryBufferByteAccess
 	{
-		void GetBuffer(out IntPtr buffer, out uint capacity);
+		void GetBuffer(out nint buffer, out uint capacity);
 	}
 
 	#endregion
@@ -70,7 +70,8 @@ public sealed partial class WindowsMetronomeEngine : IMetronomeEngine
 			{
 				double beat = this.GetBeatPosition();
 				return this.running && beat >= 0
-					? 1 + (int)(Math.Floor(beat) % this.settings.BeatsPerMeasure) : 0;
+					? 1 + (int)(Math.Floor(beat) % this.settings.BeatsPerMeasure)
+					: 0;
 			}
 		}
 	}
@@ -87,7 +88,8 @@ public sealed partial class WindowsMetronomeEngine : IMetronomeEngine
 						this.settings.BeatsPerMinute,
 						this.settings.BeatsPerMeasure,
 						this.settings.Subdivision,
-						this.settings.AccentFirstBeat) : null;
+						this.settings.AccentFirstBeat)
+					: null;
 			}
 		}
 	}
@@ -335,7 +337,7 @@ public sealed partial class WindowsMetronomeEngine : IMetronomeEngine
 				{
 					var access = (IMemoryBufferByteAccess)BufferWrappers.GetOrCreateObjectForComInstance(
 						((IWinRTObject)reference).NativeObject.ThisPtr, CreateObjectFlags.None);
-					access.GetBuffer(out IntPtr pointer, out uint capacity);
+					access.GetBuffer(out nint pointer, out uint capacity);
 					if (capacity >= count * sizeof(float))
 					{
 						Marshal.Copy(this.samples, 0, pointer, count);

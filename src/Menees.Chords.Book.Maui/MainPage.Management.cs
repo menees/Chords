@@ -29,6 +29,16 @@ public partial class MainPage
 			this.RefreshSongs("OneDrive review closed.");
 		}).ConfigureAwait(true);
 
+	private async void HandleCopyTitleAndArtistClicked(object? sender, EventArgs e)
+	{
+		if (this.CopyTitleAndArtistButton.CommandParameter is SongRow song)
+		{
+			string text = song.Artist.Length == 0 ? song.Title : $"{song.Title} {song.Artist}";
+			await this.RunUiOperationAsync(
+				() => this.clipboard.SetTextAsync(text), "Could not copy title and artist").ConfigureAwait(true);
+		}
+	}
+
 	private void HandlePerformanceLockClicked(object? sender, EventArgs e)
 	{
 		this.SetPerformanceLocked(!this.performanceLocked);
@@ -42,6 +52,7 @@ public partial class MainPage
 		this.QuickNotation.IsEnabled = !locked && this.showingHtmlChart;
 		this.QuickTranspose.IsEnabled = this.QuickNotation.IsEnabled;
 		this.PerformanceSongButton.IsEnabled = !locked;
+		this.CopyTitleAndArtistButton.IsEnabled = !locked;
 		this.PerformanceAddButton.IsEnabled = !locked;
 		this.PerformanceMetronomeButton.IsEnabled = !locked;
 		this.PerformanceBeatToggle.IsEnabled = !locked;
@@ -644,8 +655,11 @@ public partial class MainPage
 			bool imported = result.Imported;
 			if (songId is null && result.HashMatches.Count > 1)
 			{
-				string[] choices = [.. result.HashMatches.Select((match, index) =>
-					$"{index + 1}. {match.Title} — {string.Join(", ", match.Artists)}" + (match.IsArchived ? " (archived)" : string.Empty))];
+				string[] choices =
+				[
+					.. result.HashMatches.Select((match, index) =>
+						$"{index + 1}. {match.Title} — {string.Join(", ", match.Artists)}" + (match.IsArchived ? " (archived)" : string.Empty)),
+				];
 				string? choice = await this.DisplayActionSheetAsync("Choose the matching song", "Cancel", null, choices).ConfigureAwait(true);
 				int index = Array.IndexOf(choices, choice);
 				if (index >= 0)
@@ -748,8 +762,8 @@ public partial class MainPage
 			else if (action == "Edit Song")
 			{
 				this.metronome.Stop();
-				SongEditDocument document = this.PerformanceSurface.IsVisible && this.openedSheetId is Guid opened
-					&& this.currentPositionKey?.SongId == songId
+				bool editingCurrentSong = this.PerformanceSurface.IsVisible && this.currentPositionKey?.SongId == songId;
+				SongEditDocument document = editingCurrentSong && this.openedSheetId is Guid opened
 					? await this.session.GetSongFileEditAsync(songId, opened).ConfigureAwait(true)
 					: await this.session.GetSongEditAsync(songId).ConfigureAwait(true);
 				SongEditorPage editor = new(document, this.session);

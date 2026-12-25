@@ -70,7 +70,7 @@ public static class DatabaseValidation
 			ValidateInstrumentDefaults(database, profileIds, problems);
 
 			HashSet<Guid> activeSongs = [];
-			HashSet<string> paths = new(PortableManagedFileName.Comparer);
+			HashSet<string> paths = [with(PortableManagedFileName.Comparer)];
 			for (int index = 0; index < database.SongFiles.Count; index++)
 			{
 				SongFile file = database.SongFiles[index];

@@ -46,6 +46,7 @@ public sealed partial class Index : IDisposable
 	private string previewHtml = string.Empty;
 	private string previewPrintHtml = string.Empty;
 	private string? previewMessage;
+	private string? downloadError;
 	private bool showHtmlPreview;
 	private bool focusHtmlView;
 
@@ -84,7 +85,11 @@ public sealed partial class Index : IDisposable
 
 	public bool LongNames
 	{
-		get => this.longNames;
+		get
+		{
+			return this.longNames;
+		}
+
 		set
 		{
 			if (this.longNames != value)
@@ -98,7 +103,11 @@ public sealed partial class Index : IDisposable
 
 	public bool WhenTyping
 	{
-		get => this.whenTyping;
+		get
+		{
+			return this.whenTyping;
+		}
+
 		set
 		{
 			if (this.whenTyping != value)
@@ -119,7 +128,11 @@ public sealed partial class Index : IDisposable
 
 	internal Transformer ToType
 	{
-		get => this.toType;
+		get
+		{
+			return this.toType;
+		}
+
 		set
 		{
 			if (this.toType != value)
@@ -137,7 +150,11 @@ public sealed partial class Index : IDisposable
 
 	private Parser FromType
 	{
-		get => this.fromType;
+		get
+		{
+			return this.fromType;
+		}
+
 		set
 		{
 			if (this.fromType != value)
@@ -151,7 +168,11 @@ public sealed partial class Index : IDisposable
 
 	private Notation PreviewNotation
 	{
-		get => this.previewNotation;
+		get
+		{
+			return this.previewNotation;
+		}
+
 		set
 		{
 			if (this.previewNotation != value)
@@ -165,7 +186,11 @@ public sealed partial class Index : IDisposable
 
 	private int PreviewTranspose
 	{
-		get => this.previewTranspose;
+		get
+		{
+			return this.previewTranspose;
+		}
+
 		set
 		{
 			if (this.previewTranspose != value)
@@ -291,8 +316,6 @@ public sealed partial class Index : IDisposable
 			TextFormatter formatter = new(this.outputDocument);
 			this.output = formatter.ToString();
 		}
-
-		this.StateHasChanged();
 	}
 
 	private async Task CopyToClipboardAsync(string text, string? elementId)
@@ -331,7 +354,16 @@ public sealed partial class Index : IDisposable
 	{
 		// https://www.meziantou.net/generating-and-downloading-a-file-in-a-blazor-webassembly-application.htm
 		byte[] fileBytes = UTF8.GetBytes(this.output);
-		await this.JavaScript.InvokeVoidAsync("BlazorDownloadFile", this.GetFileName(), "text/plain", fileBytes);
+		this.downloadError = null;
+		try
+		{
+			await this.JavaScript.InvokeVoidAsync("BlazorDownloadFile", this.GetFileName(), "text/plain", fileBytes);
+		}
+		catch (JSException ex)
+		{
+			Console.WriteLine($"Cannot download file: {ex}");
+			this.downloadError = "The browser could not save the file. Try copying the output instead.";
+		}
 	}
 
 	private async Task ViewHtmlAsync()
@@ -344,13 +376,25 @@ public sealed partial class Index : IDisposable
 		this.showHtmlPreview = true;
 		this.focusHtmlView = true;
 		this.RefreshHtmlPreview();
-		await this.JavaScript.InvokeVoidAsync("SetHtmlViewOpen", true);
+		await this.SetHtmlViewOpenAsync(true);
 	}
 
 	private async Task CloseHtmlPreviewAsync()
 	{
 		this.showHtmlPreview = false;
-		await this.JavaScript.InvokeVoidAsync("SetHtmlViewOpen", false);
+		await this.SetHtmlViewOpenAsync(false);
+	}
+
+	private async Task SetHtmlViewOpenAsync(bool open)
+	{
+		try
+		{
+			await this.JavaScript.InvokeVoidAsync("SetHtmlViewOpen", open);
+		}
+		catch (JSException ex)
+		{
+			Console.WriteLine($"Cannot update the HTML view: {ex}");
+		}
 	}
 
 	private void RefreshHtmlPreview()
@@ -446,7 +490,9 @@ public sealed partial class Index : IDisposable
 			if (sb.Length == 0)
 			{
 				string? inputFileName = directives.Select(d => MetadataEntry.TryParse(d) is MetadataEntry meta
-						&& meta.Name.Equals(MetaFileName, Comparison) ? meta.Argument : null).FirstOrDefault();
+						&& meta.Name.Equals(MetaFileName, Comparison)
+							? meta.Argument
+							: null).FirstOrDefault();
 				if (!string.IsNullOrEmpty(inputFileName) && Path.GetFileNameWithoutExtension(inputFileName) is string nameOnly)
 				{
 					sb.Append(nameOnly);
@@ -540,8 +586,6 @@ public sealed partial class Index : IDisposable
 				this.ConvertInput();
 			}
 		}
-
-		this.StateHasChanged();
 	}
 
 	private void SetInput(string value, bool preserveFileName)

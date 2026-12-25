@@ -17,7 +17,8 @@ public static class CatalogValueList
 		ArgumentNullException.ThrowIfNull(values);
 		return string.Join("; ", values.Select(value =>
 			value.Contains(';', StringComparison.Ordinal) || value.Contains('"', StringComparison.Ordinal) || value != value.Trim()
-				? "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"" : value));
+				? "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\""
+				: value));
 	}
 
 	/// <summary>Parses semicolon lists with optional quoted values and doubled embedded quotes.</summary>

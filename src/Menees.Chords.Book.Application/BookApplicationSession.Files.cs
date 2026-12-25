@@ -18,14 +18,17 @@ public sealed partial class BookApplicationSession
 	{
 		SongFile[] files = [.. this.GetOrderedSongFiles(songId)];
 		Guid? defaultId = files.FirstOrDefault(file => !file.IsArchived && file.RecoveryVersion is null)?.Id;
-		SongFileCatalogItem[] result = [.. files.Select(file => new SongFileCatalogItem(
-			file.Id,
-			file.RelativePath,
-			file.MediaKind,
-			file.SourceFormat,
-			file.IsArchived,
-			file.RecoveryVersion is not null,
-			file.Id == defaultId))];
+		SongFileCatalogItem[] result =
+		[
+			.. files.Select(file => new SongFileCatalogItem(
+				file.Id,
+				file.RelativePath,
+				file.MediaKind,
+				file.SourceFormat,
+				file.IsArchived,
+				file.RecoveryVersion is not null,
+				file.Id == defaultId)),
+		];
 		if (result.Length > 1)
 		{
 			var names = result.ToLookup(file => file.DisplayName, PortableManagedFileName.Comparer);

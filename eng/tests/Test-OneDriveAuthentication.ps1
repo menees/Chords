@@ -12,7 +12,7 @@ $msal = ($packages.Project.ItemGroup.PackageVersion | Where-Object Include -eq '
 $cache = ($packages.Project.ItemGroup.PackageVersion | Where-Object Include -eq 'Microsoft.Identity.Client.Extensions.Msal').Version
 $project = @"
 <Project Sdk="Microsoft.NET.Sdk">
-<PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0-windows</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+<PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net11.0-windows</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
 <ItemGroup><PackageReference Include="Microsoft.Identity.Client" Version="$msal" /><PackageReference Include="Microsoft.Identity.Client.Extensions.Msal" Version="$cache" /><Compile Include="$source" /><Compile Include="$contract" /></ItemGroup>
 </Project>
 "@

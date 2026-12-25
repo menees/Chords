@@ -31,8 +31,8 @@ public sealed partial class SongMetadataEditor : ContentView
 	];
 
 	private readonly Grid rows = new() { RowSpacing = Gap };
-	private readonly Dictionary<string, Grid> cells = new(StringComparer.Ordinal);
-	private readonly Dictionary<string, MauiEntry> entries = new(StringComparer.Ordinal);
+	private readonly Dictionary<string, Grid> cells = [with(StringComparer.Ordinal)];
+	private readonly Dictionary<string, MauiEntry> entries = [with(StringComparer.Ordinal)];
 	private readonly Label validation = new() { TextColor = Colors.Red, IsVisible = false };
 	private SongEditDocument? original;
 	private BookMetadataValueIndex? suggestions;
@@ -109,10 +109,13 @@ public sealed partial class SongMetadataEditor : ContentView
 				"tag" => SourceValues(analysis, "tag", "tags"),
 				_ => SourceValues(analysis, name),
 			};
-			string[] values = [.. source.Where(value => !string.IsNullOrWhiteSpace(value))
-				.Select(value => FormatSourceValue(name, value.Trim()))
-				.Where(value => SongMetadataValidation.GetError(name, value) is null)
-				.Distinct(StringComparer.OrdinalIgnoreCase)];
+			string[] values =
+			[
+				.. source.Where(value => !string.IsNullOrWhiteSpace(value))
+					.Select(value => FormatSourceValue(name, value.Trim()))
+					.Where(value => SongMetadataValidation.GetError(name, value) is null)
+					.Distinct(StringComparer.OrdinalIgnoreCase),
+			];
 			if (values.Length > 0)
 			{
 				entry.Text = CatalogValueList.Format(values);
@@ -152,7 +155,8 @@ public sealed partial class SongMetadataEditor : ContentView
 
 	private static string FormatSourceValue(string name, string value)
 		=> name == "duration" && SongMetadata.TryParseDuration(value, out int seconds)
-			? FormattableString.Invariant($"{seconds / SecondsPerMinute}:{seconds % SecondsPerMinute:D2}") : value;
+			? FormattableString.Invariant($"{seconds / SecondsPerMinute}:{seconds % SecondsPerMinute:D2}")
+			: value;
 
 	private static void ConfigurePlaceholder(MauiEntry entry)
 	{
@@ -183,13 +187,22 @@ public sealed partial class SongMetadataEditor : ContentView
 		return new(value, star ? GridUnitType.Star : GridUnitType.Absolute);
 	}
 
-	private string OriginalText(string name) => this.original is null ? string.Empty : name switch
+	private string OriginalText(string name)
 	{
-		"title" => this.original.Title,
-		"artist" => CatalogValueList.Format(this.original.Artists),
-		"tag" => CatalogValueList.Format(this.original.Tags),
-		_ => this.original.Metadata.TryGetValue(name, out IReadOnlyList<string>? values) ? CatalogValueList.Format(values) : string.Empty,
-	};
+		string result = string.Empty;
+		if (this.original is not null)
+		{
+			result = name switch
+			{
+				"title" => this.original.Title,
+				"artist" => CatalogValueList.Format(this.original.Artists),
+				"tag" => CatalogValueList.Format(this.original.Tags),
+				_ => this.original.Metadata.TryGetValue(name, out IReadOnlyList<string>? values) ? CatalogValueList.Format(values) : string.Empty,
+			};
+		}
+
+		return result;
+	}
 
 	private void ValidateFields()
 	{

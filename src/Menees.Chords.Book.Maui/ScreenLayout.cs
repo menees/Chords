@@ -21,7 +21,7 @@ internal static class ScreenLayout
 	public static ScreenHeader Header(string title, FluentIconButton back, params View[] actions)
 	{
 		const int HeadingSize = 22;
-		ScreenHeader header = new(back);
+		ScreenHeader header = [with(back)];
 		header.Actions.Add(new Label { Text = title, FontSize = HeadingSize, VerticalOptions = LayoutOptions.Center });
 		foreach (View action in actions)
 		{

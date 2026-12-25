@@ -12,17 +12,19 @@ public sealed partial class CssSize : IEquatable<CssSize>, IParsable<CssSize>, I
 {
 	#region Private Data Members
 
-	private static readonly HashSet<string> Keywords = new(StringComparer.OrdinalIgnoreCase)
-	{
+	private static readonly HashSet<string> Keywords =
+	[
+		with(StringComparer.OrdinalIgnoreCase),
 		"auto", "contain", "fit-content", "inherit", "initial", "large", "larger", "math", "max-content",
 		"medium", "min-content", "none", "revert", "revert-layer", "small", "smaller", "stretch", "unset",
 		"x-large", "x-small", "xx-large", "xx-small", "xxx-large",
-	};
+	];
 
-	private static readonly HashSet<string> Functions = new(StringComparer.OrdinalIgnoreCase)
-	{
+	private static readonly HashSet<string> Functions =
+	[
+		with(StringComparer.OrdinalIgnoreCase),
 		"calc", "clamp", "env", "fit-content", "max", "min", "var",
-	};
+	];
 
 	private static readonly Regex LengthPattern = CreateLengthPattern();
 
@@ -64,10 +66,10 @@ public sealed partial class CssSize : IEquatable<CssSize>, IParsable<CssSize>, I
 		=> TryParse(value, out CssSize? result) ? result! : throw new FormatException($"'{value}' is not a supported CSS size.");
 
 	/// <inheritdoc/>
-	public static CssSize Parse(string value, IFormatProvider? provider) => Parse(value);
+	public static CssSize Parse(string s, IFormatProvider? provider) => Parse(s);
 
 	/// <inheritdoc/>
-	public static CssSize Parse(ReadOnlySpan<char> value, IFormatProvider? provider) => Parse(value.ToString());
+	public static CssSize Parse(ReadOnlySpan<char> s, IFormatProvider? provider) => Parse(s.ToString());
 
 	/// <inheritdoc/>
 	public static CssSize Parse(ReadOnlySpan<byte> utf8Text, IFormatProvider? provider)
@@ -102,21 +104,21 @@ public sealed partial class CssSize : IEquatable<CssSize>, IParsable<CssSize>, I
 
 	/// <inheritdoc/>
 	public static bool TryParse(
-		string? value,
+		string? s,
 		IFormatProvider? provider,
 		[System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out CssSize result)
 	{
-		bool success = TryParse(value, out CssSize? parsed);
+		bool success = TryParse(s, out CssSize? parsed);
 		result = parsed!;
 		return success;
 	}
 
 	/// <inheritdoc/>
 	public static bool TryParse(
-		ReadOnlySpan<char> value,
+		ReadOnlySpan<char> s,
 		IFormatProvider? provider,
 		[System.Diagnostics.CodeAnalysis.MaybeNullWhen(false)] out CssSize result)
-		=> TryParse(value.ToString(), provider, out result);
+		=> TryParse(s.ToString(), provider, out result);
 
 	/// <inheritdoc/>
 	public static bool TryParse(

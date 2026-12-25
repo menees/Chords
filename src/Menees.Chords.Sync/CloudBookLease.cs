@@ -188,7 +188,8 @@ public sealed class CloudBookLease : ICloudReplica, IAsyncDisposable
 		await using Stream input = await replica.DownloadAsync(item.Id, cancellationToken).ConfigureAwait(false);
 		LockRecord? record = await JsonSerializer.DeserializeAsync<LockRecord>(input, cancellationToken: cancellationToken).ConfigureAwait(false);
 		return record is not null && record.Token != Guid.Empty && record.DeviceId != Guid.Empty && record.RenewedUtc != default
-			? record : throw new InvalidDataException("The cloud sync lock is invalid.");
+			? record
+			: throw new InvalidDataException("The cloud sync lock is invalid.");
 	}
 
 	private async Task<T> RunAsync<T>(Func<CancellationToken, Task<T>> operation, bool writing, CancellationToken cancellationToken)

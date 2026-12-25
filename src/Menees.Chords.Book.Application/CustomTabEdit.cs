@@ -24,7 +24,8 @@ public sealed record CustomTabEdit(Guid? Id, string Name, string Search, string?
 			throw new InvalidOperationException("This tab uses an unsupported definition. Create a new tab instead.");
 		}
 
-		return existing is null ? new(null, string.Empty, currentSearch, null)
+		return existing is null
+			? new(null, string.Empty, currentSearch, null)
 			: new(existing.Id, existing.Name, existing.Search, existing.GroupBy, existing.SortBy, existing.SortDescending);
 	}
 }

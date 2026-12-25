@@ -80,9 +80,11 @@ internal sealed class BookSearchPattern
 		bool result = false;
 		if (this.literal.Length > 0 && !string.IsNullOrWhiteSpace(value))
 		{
-			result = this.expression is null ? exact && !this.contains ? value == this.literal : value.Contains(this.literal, StringComparison.Ordinal)
-				: this.leadingStarOnly ? value.AsSpan().EndsWith(this.literal.AsSpan(1), StringComparison.Ordinal)
-				: FileSystemName.MatchesSimpleExpression(this.expression, value, ignoreCase: false);
+			result = this.expression is null
+				? (exact && !this.contains ? value == this.literal : value.Contains(this.literal, StringComparison.Ordinal))
+				: this.leadingStarOnly
+					? value.AsSpan().EndsWith(this.literal.AsSpan(1), StringComparison.Ordinal)
+					: FileSystemName.MatchesSimpleExpression(this.expression, value, ignoreCase: false);
 		}
 
 		return result;
