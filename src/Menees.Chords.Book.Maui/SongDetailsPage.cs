@@ -33,7 +33,7 @@ public sealed partial class SongDetailsPage : ContentPage
 		var sheet = database.SongFiles.FirstOrDefault(file => file.Id == fileId);
 		if (sheet is not null)
 		{
-			string name = sheet.RelativePath.Replace($" [{sheet.Id:D}]", string.Empty, StringComparison.OrdinalIgnoreCase);
+			string name = session.GetSongFiles(songId).Single(file => file.Id == sheet.Id).DisplayName;
 			summary.Append("Sheet: ").AppendLine(name);
 			summary.Append("Sheet modified: ").AppendLine(Format(sheet.Revision.ModifiedUtc == default ? null : sheet.Revision.ModifiedUtc));
 		}

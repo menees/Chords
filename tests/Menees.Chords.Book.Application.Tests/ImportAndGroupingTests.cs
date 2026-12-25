@@ -65,7 +65,7 @@ public sealed class ImportAndGroupingTests
 		{
 			Guid device = Guid.NewGuid();
 			InMemoryBookStore store = new();
-			BookLocation location = await store.CreateBookAsync("Comparison", device, token);
+			BookLocation location = await store.CreateLegacyBookAsync("Comparison", device, token);
 			BookApplicationSession session = new();
 			await session.ActivateAsync(store, location, token);
 			BookImportResult existing = await BookImportService.CreateSongAsync(

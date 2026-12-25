@@ -81,7 +81,7 @@ public sealed class TwoDeviceAuthoringTests
 			await appB.ResolveSongVersionsAsync(comparison, choice, deviceB, token);
 			SongFile retained = appB.Database.SongFiles.Single(file => file.Id == recovered.Id);
 			retained.RecoveryVersion.ShouldBeNull();
-			retained.IsArchived.ShouldBeFalse();
+			retained.IsArchived.ShouldBe(choice == SongVersionChoice.KeepBoth);
 			string retainedPath = Path.Combine(storeB.GetDirectory(bookB), retained.RelativePath);
 			File.Exists(recoveryPath).ShouldBeFalse();
 			(await File.ReadAllTextAsync(retainedPath, token)).ShouldBe(comparison.Right.Text);

@@ -114,6 +114,22 @@ public static class SongFileAnalyzer
 		ValidateTextCharacters(text[..count]);
 	}
 
+	/// <summary>Reads the first valid capo directive from the parsed source without reloading the sheet.</summary>
+	internal static int? GetSourceCapo(Document document)
+	{
+		int? result = null;
+		foreach (MetadataEntry metadata in GetMetadata(document))
+		{
+			if (metadata.Name.Equals("capo", StringComparison.OrdinalIgnoreCase) && SongMetadata.TryParseCapo(metadata.Argument, out int fret))
+			{
+				result = fret;
+				break;
+			}
+		}
+
+		return result;
+	}
+
 	#endregion
 
 	#region Private Methods

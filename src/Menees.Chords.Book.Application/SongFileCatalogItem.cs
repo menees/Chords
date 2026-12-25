@@ -10,4 +10,8 @@ public sealed record SongFileCatalogItem(
 	SourceFormat SourceFormat,
 	bool IsArchived,
 	bool IsRecoveryVersion,
-	bool IsDefault);
+	bool IsDefault)
+{
+	/// <summary>The human-readable filename, including the managed identity when needed to distinguish two sheets.</summary>
+	public string DisplayName { get; init; } = PortableManagedFileName.GetDisplayName(Name, Id);
+}

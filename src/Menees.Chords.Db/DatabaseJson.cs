@@ -38,7 +38,8 @@ public static class DatabaseJson
 				throw new UnsupportedSchemaVersionException(version);
 			}
 
-			upgraded = version != ChordDatabase.CurrentSchemaVersion;
+			// The v2 conversion needs the actual charts. Reading a remote catalog must remain side-effect free.
+			upgraded = version < ChordDatabase.LegacySchemaVersion;
 			database = (!upgraded
 				? document.RootElement.Deserialize<ChordDatabase>(Options)
 				: DatabaseSchema.Migrate(JsonNode.Parse(json)!).Deserialize<ChordDatabase>(Options))

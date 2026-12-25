@@ -390,18 +390,12 @@ public static class BookImportService
 				: import.ForceNewSong || !skipDuplicates || identities.Add(CreateIdentity(import.Analysis.Title, contentHash));
 			if (add)
 			{
-				Guid songId = destination?.Id ?? import.NewSongId ?? Guid.CreateVersion7();
+				Song song = GetImportSong(database, destination, import, deviceId, now);
+				Guid songId = song.Id;
 				Guid songFileId = Guid.CreateVersion7();
-				string extension = Path.GetExtension(import.SourceName);
-				Song song = destination ?? new()
-				{
-					Id = songId,
-					Title = import.Analysis.Title,
-					Artists = [.. import.Analysis.Artists],
-					Revision = RevisionStamp.Initial(deviceId, now),
-				};
 				initializeSong?.Invoke(song);
-				string relativePath = PortableManagedFileName.Create(song.Title, songFileId, extension);
+				string name = destination is null ? song.Title : GetImportedSheetName(import.SourceName);
+				string relativePath = PortableManagedFileName.Create(name, songFileId, Path.GetExtension(import.SourceName));
 				if (destination is null)
 				{
 					foreach ((string key, IReadOnlyList<SourceMetadataValue> values) in import.Analysis.Metadata)
@@ -449,6 +443,45 @@ public static class BookImportService
 		}
 
 		return additions;
+	}
+
+	private static string GetImportedSheetName(string sourceName)
+	{
+		if (PortableManagedFileName.TryGetSongFileId(sourceName, out Guid sourceId)
+			&& Path.GetFileNameWithoutExtension(sourceName).EndsWith($" [{sourceId:D}]", StringComparison.OrdinalIgnoreCase))
+		{
+			sourceName = PortableManagedFileName.GetDisplayName(sourceName, sourceId);
+		}
+
+		return Path.GetFileNameWithoutExtension(sourceName);
+	}
+
+	private static Song GetImportSong(ChordDatabase database, Song? destination, PendingImport import, Guid deviceId, DateTimeOffset now)
+	{
+		if (destination is not null && database.SchemaVersion == ChordDatabase.CurrentSchemaVersion
+			&& database.SongFiles.Any(file => file.SongId == destination.Id && !file.IsArchived && file.RecoveryVersion is null))
+		{
+			throw new InvalidOperationException("This song already has a chart. Import the arrangement as a separate song.");
+		}
+
+		Guid songId = destination?.Id ?? import.NewSongId ?? Guid.CreateVersion7();
+		Song song = destination ?? new()
+		{
+			Id = songId,
+			Title = import.Analysis.Title,
+			Artists = [.. import.Analysis.Artists],
+			Revision = RevisionStamp.Initial(deviceId, now),
+		};
+		if (destination is null && import.ForceNewSong && database.SchemaVersion == ChordDatabase.CurrentSchemaVersion)
+		{
+			string stem = GetImportedSheetName(import.SourceName);
+			if (stem.StartsWith(song.Title + " (", StringComparison.OrdinalIgnoreCase) && stem.EndsWith(')'))
+			{
+				song.Title = stem;
+			}
+		}
+
+		return song;
 	}
 
 	private static SongFile CreateSongFile(

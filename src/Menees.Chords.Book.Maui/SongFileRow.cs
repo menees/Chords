@@ -20,7 +20,7 @@ public sealed class SongFileRow
 	public bool CanEdit => !this.file.IsArchived && !this.file.IsRecoveryVersion
 		&& this.file.MediaKind == MediaKind.Text && this.file.SourceFormat != SourceFormat.OpenSongXml;
 
-	public string Name => PortableManagedFileName.GetDisplayName(this.file.Name, this.file.Id);
+	public string Name => this.file.DisplayName;
 
 	public string Details => string.Join(" · ", new[]
 	{
@@ -32,7 +32,7 @@ public sealed class SongFileRow
 			SourceFormat.OpenSongXml => "OpenSong (source read-only)",
 			_ => "Text",
 		},
-		this.file.IsDefault ? "Default sheet" : string.Empty,
+		this.file.IsDefault ? "Active chart" : string.Empty,
 		this.IsUserArchived ? "Archived" : string.Empty,
 		this.file.IsRecoveryVersion ? "Recovery version" : string.Empty,
 	}.Where(value => value.Length > 0));

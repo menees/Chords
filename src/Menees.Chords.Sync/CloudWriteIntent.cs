@@ -26,7 +26,7 @@ internal static class CloudWriteIntent
 	public static async Task RecordAsync(
 		ICloudReplica replica, SyncTransferDocument transfer, CloudBookSnapshot? before, CancellationToken cancellationToken)
 	{
-		ChordDatabase target = transfer.GetTargetDatabase();
+		ChordDatabase target = transfer.GetCloudTargetDatabase();
 		HashSet<string> retained = new(target.SongFiles.Select(file => file.RelativePath), PortableManagedFileName.Comparer);
 		SyncItemReceipt[] obsolete = before is null ? [] : [.. before.ManagedItems.Values
 			.Where(item => !retained.Contains(item.Name)).Select(SyncItemReceipt.From)];
@@ -73,7 +73,7 @@ internal static class CloudWriteIntent
 			bool resume = pending is not null && pending.CloudLeaseToken == replica.Token && pending.Id == captured.Intent.TransferId
 				&& pending.Direction == direction && pending.RecoveryEpoch == recoveryEpoch
 				&& (localJson == pending.LocalJson || localJson == pending.TargetJson)
-				&& (Matches(captured.Intent, snapshot) || snapshot?.DatabaseJson == pending.TargetJson);
+				&& (Matches(captured.Intent, snapshot) || snapshot?.DatabaseJson == pending.CloudCommitJson);
 			if (!resume)
 			{
 				await ReconcileAsync(replica, captured, snapshot, DatabaseJson.Deserialize(localJson).Id, progress, cancellationToken)

@@ -1,5 +1,6 @@
 #region Using Directives
 
+using System.Globalization;
 using Microsoft.Maui.Layouts;
 
 #endregion
@@ -42,6 +43,25 @@ internal partial class OptionsGroupPage : ContentPage
 	internal void AddSection(string heading) => this.AddHeading(heading, SemanticHeadingLevel.Level2, SectionSpacing);
 
 	internal void AddSubsection(string heading) => this.AddHeading(heading, SemanticHeadingLevel.Level3, 0);
+
+	internal void AddAbout()
+	{
+		const int MajorMinorBuild = 3;
+		var assembly = typeof(App).Assembly;
+		Version? version = ReflectionUtility.GetVersion(assembly);
+		string? versionText = version is { Revision: 0 } ? version.ToString(MajorMinorBuild) : version?.ToString();
+		DateTimeOffset? built = ReflectionUtility.GetBuildTime(assembly);
+
+		this.AddSection("About");
+		this.AddContent(new Label { Text = $"Menees ChordBook {versionText ?? "version unavailable"}" });
+		this.AddContent(new Label
+		{
+			Text = built is { } time
+				? "Built " + time.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture)
+				: "Build time unavailable",
+		});
+		this.AddContent(new Label { Text = ReflectionUtility.GetCopyright(assembly) });
+	}
 
 	internal void AddAction(string label, Func<Task> action)
 	{

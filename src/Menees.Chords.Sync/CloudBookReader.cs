@@ -32,14 +32,26 @@ public static class CloudBookReader
 			string json = await ReadJsonAsync(replica, databaseItem, cancellationToken).ConfigureAwait(false);
 			ChordDatabase database = DatabaseJson.Deserialize(json, out bool upgraded);
 			Dictionary<Guid, CloudReplicaItem> managed = [];
+			List<SongFile>? missing = null;
 			foreach (SongFile file in database.SongFiles)
 			{
-				if (!items.TryGetValue(file.RelativePath.Normalize(NormalizationForm.FormC), out CloudReplicaItem? item))
+				if (items.TryGetValue(file.RelativePath.Normalize(NormalizationForm.FormC), out CloudReplicaItem? item))
 				{
-					throw new SyncMergeException($"The cloud book is missing a referenced sheet: {file.RelativePath}. Neither copy was changed.");
+					managed.Add(file.Id, item);
 				}
+				else
+				{
+					(missing ??= []).Add(file);
+				}
+			}
 
-				managed.Add(file.Id, item);
+			if (missing is not null)
+			{
+				SyncFailureDetails details = new(database);
+				throw new SyncMergeException("The cloud book is missing referenced sheets. See the report for the affected items.")
+				{
+					Details = [.. missing.Select(file => $"{details.Describe(file)} — Missing from the cloud book.")],
+				};
 			}
 
 			result = new(
@@ -62,9 +74,13 @@ public static class CloudBookReader
 		Dictionary<string, CloudReplicaItem> items = new(PortableManagedFileName.Comparer);
 		foreach (CloudReplicaItem item in listing.Items)
 		{
-			if (!items.TryAdd(item.Name.Normalize(NormalizationForm.FormC), item))
+			string name = item.Name.Normalize(NormalizationForm.FormC);
+			if (!items.TryAdd(name, item))
 			{
-				throw new SyncMergeException("The cloud folder contains filenames that collide on another device. Resolve them before syncing.");
+				throw new SyncMergeException("The cloud folder contains filenames that collide on another device. Resolve them before syncing.")
+				{
+					Details = [$"Cloud files “{items[name].Name}” and “{item.Name}” — These filenames collide."],
+				};
 			}
 		}
 

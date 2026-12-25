@@ -36,7 +36,7 @@ public sealed class SongVersionComparisonTests
 	public async Task InitializeAsync(CancellationToken token)
 	{
 		this.store = new(this.root);
-		this.location = await this.store.CreateBookAsync("Comparison fixture", this.device, token);
+		this.location = await this.store.CreateLegacyBookAsync("Comparison fixture", this.device, token);
 		this.session = new();
 		await this.session.ActivateAsync(this.store, this.location, token);
 		this.songId = await this.session.CreateSongAsync("Song", [], [], "Left\r\n[C]original\n", this.device, token);
@@ -266,22 +266,40 @@ public sealed class SongVersionComparisonTests
 	}
 
 	[TestMethod]
+	public async Task RestoreRecoveryRequiresNoActiveChartAndPreservesOriginalBytes()
+	{
+		var token = this.TestContext.CancellationToken;
+		await this.InitializeAsync(token);
+		await this.session.RenameSongFileAsync(this.songId, this.rightId, "Recovered alternative", this.device, token);
+		await this.MarkRecoveryAsync(token);
+		string before = await this.store.ReadDatabaseJsonAsync(this.location, token);
+		await Should.ThrowAsync<InvalidOperationException>(() => this.session.RestoreRecoverySheetAsync(this.songId, this.rightId, this.device, token));
+		(await this.store.ReadDatabaseJsonAsync(this.location, token)).ShouldBe(before);
+
+		await this.session.SetSongFileArchivedAsync(this.songId, this.leftId, true, this.device, token);
+		string source = this.PathFor(this.rightId);
+		byte[] bytes = await File.ReadAllBytesAsync(source, token);
+		using FileStream locked = File.Open(this.PathFor(this.leftId), FileMode.Open, FileAccess.Read, FileShare.None);
+		await this.session.RestoreRecoverySheetAsync(this.songId, this.rightId, this.device, token);
+		var restored = this.session.GetSongFiles(this.songId).Single(file => file.IsDefault);
+		restored.Id.ShouldBe(this.rightId);
+		restored.DisplayName.ShouldBe("alternative.cho");
+		restored.IsRecoveryVersion.ShouldBeFalse();
+		File.Exists(source).ShouldBeFalse();
+		(await File.ReadAllBytesAsync(this.PathFor(this.rightId), token)).ShouldBe(bytes);
+		this.session.Database!.Tombstones.ShouldBeEmpty();
+		this.session.Search("recovery:true").ShouldBeEmpty();
+		(await this.session.GetSongEditAsync(this.songId, token)).FileId.ShouldBe(this.rightId);
+	}
+
+	[TestMethod]
 	public async Task KeepingRecoveredSheetMakesItEditableWithoutReadingUnrelatedAssets()
 	{
 		var token = this.TestContext.CancellationToken;
 		await this.InitializeAsync(token);
 		Guid unrelatedSong = await this.session.CreateSongAsync("Unrelated", [], [], "[C]Locked", this.device, token);
 		Guid unrelatedFile = this.session.Database!.SongFiles.Single(file => file.SongId == unrelatedSong).Id;
-		string before = await this.store.ReadDatabaseJsonAsync(this.location, token);
-		ChordDatabase database = DatabaseJson.Deserialize(before);
-		database.SongFiles.Single(file => file.Id == this.rightId).RecoveryVersion = new()
-		{
-			RecoveredFromSyncUtc = DateTimeOffset.UtcNow,
-			OriginalConflictingFileId = this.leftId,
-			WinningFileId = this.leftId,
-		};
-		await this.store.CommitMetadataAsync(this.location, before, database, token);
-		await this.session.ReloadAsync(token);
+		await this.MarkRecoveryAsync(token);
 		using FileStream locked = File.Open(this.PathFor(unrelatedFile), FileMode.Open, FileAccess.Read, FileShare.None);
 		SongVersionComparison comparison = await this.CompareAsync();
 		comparison.Right.RecoveredUtc.ShouldNotBeNull();
@@ -295,6 +313,20 @@ public sealed class SongVersionComparisonTests
 	#endregion
 
 	#region Private Methods
+
+	private async Task MarkRecoveryAsync(CancellationToken token)
+	{
+		string before = await this.store.ReadDatabaseJsonAsync(this.location, token);
+		ChordDatabase database = DatabaseJson.Deserialize(before);
+		database.SongFiles.Single(file => file.Id == this.rightId).RecoveryVersion = new()
+		{
+			RecoveredFromSyncUtc = DateTimeOffset.UtcNow,
+			OriginalConflictingFileId = this.leftId,
+			WinningFileId = this.leftId,
+		};
+		await this.store.CommitMetadataAsync(this.location, before, database, token);
+		await this.session.ReloadAsync(token);
+	}
 
 	private Task<SongVersionComparison> CompareAsync()
 		=> this.session.CompareSongVersionsAsync(this.songId, this.leftId, this.rightId, this.TestContext.CancellationToken);

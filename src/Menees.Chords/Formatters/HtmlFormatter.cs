@@ -46,7 +46,10 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 
 	private readonly Dictionary<string, ChordDiagram> chordDiagrams = new(ChordParser.Comparer);
 	private readonly HtmlFormatterOptions? options;
+	private readonly ChordNotationOptions? chordNotation;
 	private readonly Stack<TransposeSetting> transposeSettings = new();
+	private Key? chordKey;
+	private Key? displayedChordKey;
 	private XDocument? document;
 	private XElement? currentContainer;
 	private XElement? lastChorus;
@@ -73,6 +76,12 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 		: base(container)
 	{
 		this.options = options;
+		this.chordNotation = options?.ChordNotation;
+		if (this.chordNotation is not null)
+		{
+			this.chordKey = this.chordNotation.InitialKey ?? DocumentKeyFinder.Find(container, DetectKey.FirstChord, ignoreInvalidKeys: true);
+			this.displayedChordKey = this.chordKey;
+		}
 	}
 
 	#endregion
@@ -395,12 +404,79 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 		}
 	}
 
-	private static XElement CreateChordLyricCell(RenderToken token, string lyric, bool hasLyrics)
+	private static void CombineAdjacentWhitespace(List<RenderToken> tokens)
+	{
+		for (int index = 1; index < tokens.Count;)
+		{
+			RenderToken previous = tokens[index - 1];
+			RenderToken current = tokens[index];
+			if (previous.IsWhiteSpace && current.IsWhiteSpace)
+			{
+				tokens[index - 1] = new(previous.Text + current.Text, isWhiteSpace: true);
+				tokens.RemoveAt(index);
+			}
+			else
+			{
+				index++;
+			}
+		}
+	}
+
+	private static void CombineParenthesizedChords(List<RenderToken> tokens)
+	{
+		for (int index = 0; (index + 2) < tokens.Count; index++)
+		{
+			RenderToken open = tokens[index];
+			RenderToken chord = tokens[index + 1];
+			RenderToken close = tokens[index + 2];
+			if (open.IsAnnotation && open.Text == "("
+				&& chord.Chord is not null
+				&& close.IsAnnotation && close.Text == ")")
+			{
+				tokens[index] = new(chord.Chord, isParenthesized: true);
+				tokens.RemoveRange(index + 1, 2);
+			}
+		}
+	}
+
+	private static void MergeFollowingUnchordedWords(List<WordRun> words)
+	{
+		// Everything up to the next chord belongs to the current chord's lyric region.
+		// Keeping the whole region in one cell lets short syllables (e.g., Em over "If")
+		// use the chord's otherwise empty width without relying on font-specific guesses.
+		for (int index = 0; index < words.Count; index++)
+		{
+			WordRun current = words[index];
+			while (current.HasAboveLyric && (index + 1) < words.Count && !words[index + 1].HasAboveLyric)
+			{
+				current.Append(words[index + 1]);
+				words.RemoveAt(index + 1);
+			}
+		}
+	}
+
+	private static void NormalizeTrailingChords(List<RenderToken> tokens)
+	{
+		for (int index = 1; index < tokens.Count; index++)
+		{
+			RenderToken token = tokens[index];
+			if (token.IsAboveLyric
+				&& !tokens[index - 1].IsWhiteSpace
+				&& !tokens[index - 1].IsAboveLyric
+				&& ((index + 1) == tokens.Count || tokens[index + 1].IsWhiteSpace))
+			{
+				tokens.RemoveAt(index);
+				tokens.Insert(index - 1, token);
+			}
+		}
+	}
+
+	private XElement CreateChordLyricCell(RenderToken token, string lyric, bool hasLyrics)
 	{
 		XElement chordElement = new("span", new XAttribute("class", token.IsAnnotation ? "chord chord-annotation" : "chord"));
 		if (token.Chord is Chord chord)
 		{
-			ChordSymbolFormatter.AppendTo(chordElement, chord, token.IsParenthesized);
+			ChordSymbolFormatter.AppendTo(chordElement, chord, token.IsParenthesized, this.chordNotation, this.displayedChordKey);
 		}
 		else
 		{
@@ -420,10 +496,7 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 		return cell;
 	}
 
-	private static XElement FormatChordProLyricLine(
-		ChordProLyricLine line,
-		bool normalizeTrailingChords,
-		Func<Chord, Chord> transpose)
+	private XElement FormatChordProLyricLine(ChordProLyricLine line, bool normalizeTrailingChords)
 	{
 		XElement result = new("div", new XAttribute("class", "chord-line"));
 		List<RenderToken> tokens = [];
@@ -431,7 +504,7 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 		{
 			if (segment is ChordSegment chord)
 			{
-				tokens.Add(new(transpose(chord.Chord)));
+				tokens.Add(new(this.Transpose(chord.Chord), chord.IsParenthesized));
 			}
 			else if (segment is ChordAnnotationSegment annotation)
 			{
@@ -518,7 +591,7 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 							lyric += current.Tokens[++index].Text;
 						}
 
-						wordElement.Add(CreateChordLyricCell(token, lyric, hasLyrics));
+						wordElement.Add(this.CreateChordLyricCell(token, lyric, hasLyrics));
 					}
 				}
 
@@ -532,73 +605,6 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 		}
 
 		return result;
-	}
-
-	private static void CombineAdjacentWhitespace(List<RenderToken> tokens)
-	{
-		for (int index = 1; index < tokens.Count;)
-		{
-			RenderToken previous = tokens[index - 1];
-			RenderToken current = tokens[index];
-			if (previous.IsWhiteSpace && current.IsWhiteSpace)
-			{
-				tokens[index - 1] = new(previous.Text + current.Text, isWhiteSpace: true);
-				tokens.RemoveAt(index);
-			}
-			else
-			{
-				index++;
-			}
-		}
-	}
-
-	private static void CombineParenthesizedChords(List<RenderToken> tokens)
-	{
-		for (int index = 0; (index + 2) < tokens.Count; index++)
-		{
-			RenderToken open = tokens[index];
-			RenderToken chord = tokens[index + 1];
-			RenderToken close = tokens[index + 2];
-			if (open.IsAnnotation && open.Text == "("
-				&& chord.Chord is not null
-				&& close.IsAnnotation && close.Text == ")")
-			{
-				tokens[index] = new(chord.Chord, isParenthesized: true);
-				tokens.RemoveRange(index + 1, 2);
-			}
-		}
-	}
-
-	private static void MergeFollowingUnchordedWords(List<WordRun> words)
-	{
-		// Everything up to the next chord belongs to the current chord's lyric region.
-		// Keeping the whole region in one cell lets short syllables (e.g., Em over "If")
-		// use the chord's otherwise empty width without relying on font-specific guesses.
-		for (int index = 0; index < words.Count; index++)
-		{
-			WordRun current = words[index];
-			while (current.HasAboveLyric && (index + 1) < words.Count && !words[index + 1].HasAboveLyric)
-			{
-				current.Append(words[index + 1]);
-				words.RemoveAt(index + 1);
-			}
-		}
-	}
-
-	private static void NormalizeTrailingChords(List<RenderToken> tokens)
-	{
-		for (int index = 1; index < tokens.Count; index++)
-		{
-			RenderToken token = tokens[index];
-			if (token.IsAboveLyric
-				&& !tokens[index - 1].IsWhiteSpace
-				&& !tokens[index - 1].IsAboveLyric
-				&& ((index + 1) == tokens.Count || tokens[index + 1].IsWhiteSpace))
-			{
-				tokens.RemoveAt(index);
-				tokens.Insert(index - 1, token);
-			}
-		}
 	}
 
 	private void AddElement(XElement element)
@@ -643,20 +649,20 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 			case ChordLyricPair pair:
 				LyricLine displayLyrics = new(NormalizeLyricText(pair.Lyrics.Text), pair.Lyrics.Annotations);
 				ChordProLyricLine converted = ChordProLyricLine.Convert(new ChordLyricPair(pair.Chords, displayLyrics));
-				element = FormatChordProLyricLine(converted, normalizeTrailingChords: true, this.Transpose);
+				element = this.FormatChordProLyricLine(converted, normalizeTrailingChords: true);
 				annotations = converted.Annotations;
 				break;
 
 			case ChordProLyricLine chordProLyrics:
-				element = FormatChordProLyricLine(chordProLyrics, normalizeTrailingChords: false, this.Transpose);
+				element = this.FormatChordProLyricLine(chordProLyrics, normalizeTrailingChords: false);
 				break;
 
 			case TitleLine title:
-				element = FormatTitle(title);
+				element = this.FormatTitle(title);
 				break;
 
 			case MetadataEntry metadata:
-				element = FormatMetadata(metadata.Name, metadata.Argument);
+				element = this.FormatMetadata(metadata.Name, metadata.Argument);
 				break;
 
 			case HeaderLine header:
@@ -687,11 +693,11 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 				break;
 
 			case ChordProGridLine grid:
-				element = FormatSegments(grid.Segments, "div", "grid-line", "grid-chord", this.Transpose);
+				element = this.FormatSegments(grid.Segments, "div", "grid-line", "grid-chord");
 				break;
 
 			case ChordLine chords:
-				element = FormatSegments(chords.Segments, "div", "chord-only-line", "chord-only", this.Transpose);
+				element = this.FormatSegments(chords.Segments, "div", "chord-only-line", "chord-only");
 				break;
 
 			case LyricLine lyrics:
@@ -820,7 +826,7 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 		}
 		else if (MetadataEntry.TryParse(directive) is MetadataEntry metadata)
 		{
-			result = FormatMetadata(metadata.Name, metadata.Argument);
+			result = this.FormatMetadata(metadata.Name, metadata.Argument);
 		}
 		else
 		{
@@ -1230,60 +1236,6 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 	}
 	#pragma warning restore SA1204
 
-	private static XElement FormatMetadata(string name, string argument)
-	{
-		XElement result;
-		if (name.Equals("comment", ChordParser.Comparison))
-		{
-			result = Element("aside", "comment", argument);
-			result.SetAttributeValue("role", "note");
-		}
-		else if (name.Equals("title", ChordParser.Comparison))
-		{
-			result = Element("h1", "title", argument);
-		}
-		else if (name.Equals("subtitle", ChordParser.Comparison) || name.Equals("artist", ChordParser.Comparison))
-		{
-			result = Element("div", $"subtitle {name}", argument);
-		}
-		else
-		{
-			result = new(
-				"div",
-				new XAttribute("class", $"metadata-entry metadata-{name}"),
-				Element("span", "metadata-label", TitleLine.ToTitleCase(MetadataEntry.Untranslate(name)) + ":"),
-				new XText(" "),
-				Element("span", "metadata-value", argument));
-		}
-
-		return result;
-	}
-
-	private static XElement FormatSegments(
-		IReadOnlyList<TextSegment> segments,
-		string elementName,
-		string className,
-		string chordClassName,
-		Func<Chord, Chord> transpose)
-	{
-		XElement result = new(elementName, new XAttribute("class", className));
-		foreach (TextSegment segment in segments)
-		{
-			if (segment is ChordSegment chord)
-			{
-				XElement symbol = new("span", new XAttribute("class", chordClassName));
-				ChordSymbolFormatter.AppendTo(symbol, transpose(chord.Chord), chord.IsParenthesized);
-				result.Add(symbol);
-			}
-			else
-			{
-				result.Add(new XText(FormatChordAnnotation(segment.Text)));
-			}
-		}
-
-		return result;
-	}
-
 	private static string FormatChordAnnotation(string annotation)
 		=> annotation.Equals("N.C.", StringComparison.OrdinalIgnoreCase) ? "NC" : annotation;
 
@@ -1346,23 +1298,6 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 		if (!result)
 		{
 			normalized = null;
-		}
-
-		return result;
-	}
-
-	private static XElement FormatTitle(TitleLine title)
-	{
-		XElement result = new("header", new XAttribute("class", "song-header"));
-		MetadataEntry? titleMetadata = title.Metadata.FirstOrDefault(metadata => metadata.Name == "title");
-		result.Add(Element("h1", "title", titleMetadata?.Argument ?? title.Text));
-
-		foreach (MetadataEntry metadata in title.Metadata)
-		{
-			if (metadata != titleMetadata)
-			{
-				result.Add(FormatMetadata(metadata.Name, metadata.Argument));
-			}
 		}
 
 		return result;
@@ -1455,6 +1390,78 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 		return reader.ReadToEnd();
 	}
 
+	private XElement FormatMetadata(string name, string argument)
+	{
+		if (this.chordNotation is not null && name.Equals("key", ChordParser.Comparison) && Key.TryParse(argument, out Key? key))
+		{
+			this.chordKey = key;
+			this.UpdateDisplayedChordKey();
+		}
+
+		XElement result;
+		if (name.Equals("comment", ChordParser.Comparison))
+		{
+			result = Element("aside", "comment", argument);
+			result.SetAttributeValue("role", "note");
+		}
+		else if (name.Equals("title", ChordParser.Comparison))
+		{
+			result = Element("h1", "title", argument);
+		}
+		else if (name.Equals("subtitle", ChordParser.Comparison) || name.Equals("artist", ChordParser.Comparison))
+		{
+			result = Element("div", $"subtitle {name}", argument);
+		}
+		else
+		{
+			result = new(
+				"div",
+				new XAttribute("class", $"metadata-entry metadata-{name}"),
+				Element("span", "metadata-label", TitleLine.ToTitleCase(MetadataEntry.Untranslate(name)) + ":"),
+				new XText(" "),
+				Element("span", "metadata-value", argument));
+		}
+
+		return result;
+	}
+
+	private XElement FormatSegments(IReadOnlyList<TextSegment> segments, string elementName, string className, string chordClassName)
+	{
+		XElement result = new(elementName, new XAttribute("class", className));
+		foreach (TextSegment segment in segments)
+		{
+			if (segment is ChordSegment chord)
+			{
+				XElement symbol = new("span", new XAttribute("class", chordClassName));
+				ChordSymbolFormatter.AppendTo(symbol, this.Transpose(chord.Chord), chord.IsParenthesized, this.chordNotation, this.displayedChordKey);
+				result.Add(symbol);
+			}
+			else
+			{
+				result.Add(new XText(FormatChordAnnotation(segment.Text)));
+			}
+		}
+
+		return result;
+	}
+
+	private XElement FormatTitle(TitleLine title)
+	{
+		XElement result = new("header", new XAttribute("class", "song-header"));
+		MetadataEntry? titleMetadata = title.Metadata.FirstOrDefault(metadata => metadata.Name == "title");
+		result.Add(Element("h1", "title", titleMetadata?.Argument ?? title.Text));
+
+		foreach (MetadataEntry metadata in title.Metadata)
+		{
+			if (metadata != titleMetadata)
+			{
+				result.Add(this.FormatMetadata(metadata.Name, metadata.Argument));
+			}
+		}
+
+		return result;
+	}
+
 	private Chord Transpose(Chord chord)
 	{
 		Chord result = this.transposeSettings.Count == 0 ? chord : chord.Transpose(
@@ -1488,6 +1495,15 @@ public sealed partial class HtmlFormatter : ContainerFormatter
 				this.transposeSettings.Push(new(halfSteps, preference));
 			}
 		}
+
+		this.UpdateDisplayedChordKey();
+	}
+
+	private void UpdateDisplayedChordKey()
+	{
+		this.displayedChordKey = this.chordKey is Key key && this.transposeSettings.TryPeek(out TransposeSetting? setting)
+			? key.Transpose(setting.HalfSteps, setting.AccidentalPreference)
+			: this.chordKey;
 	}
 
 	private void InitializeDocument(IEntryContainer container)

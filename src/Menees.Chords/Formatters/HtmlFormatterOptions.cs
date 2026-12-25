@@ -43,6 +43,13 @@ public sealed class HtmlFormatterOptions
 	/// <summary>Gets the lyric text overrides.</summary>
 	public TextStyle LyricStyle { get; } = new();
 
+	/// <summary>Gets or sets the notation labels used for chord symbols.</summary>
+	/// <remarks>
+	/// When unset, each chord retains its existing notation. If a requested conversion requires an unknown key,
+	/// the formatter displays the chord in its existing notation.
+	/// </remarks>
+	public ChordNotationOptions? ChordNotation { get; set; }
+
 	/// <summary>Gets the chord text overrides.</summary>
 	public TextStyle ChordStyle { get; } = new();
 

@@ -14,6 +14,7 @@ internal static class TestData
 	{
 		Guid deviceId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
 		ChordDatabase database = ChordDatabase.Create("Test Book", deviceId, Now);
+		database.SchemaVersion = ChordDatabase.LegacySchemaVersion;
 		Song song = new()
 		{
 			Id = Guid.CreateVersion7(Now.AddMilliseconds(1)),

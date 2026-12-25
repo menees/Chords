@@ -11,7 +11,7 @@ public static class DatabaseSchema
 		PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
 	};
 
-	/// <summary>Migrates a JSON document to <see cref="ChordDatabase.CurrentSchemaVersion"/>.</summary>
+	/// <summary>Migrates a JSON document up to the last catalog-only schema. Chart conversion requires access to the managed files.</summary>
 	public static JsonObject Migrate(JsonNode document)
 	{
 		if (document is not JsonObject root)
@@ -26,7 +26,7 @@ public static class DatabaseSchema
 		}
 
 		JsonObject result = (JsonObject)root.DeepClone();
-		while (version < ChordDatabase.CurrentSchemaVersion)
+		while (version < ChordDatabase.LegacySchemaVersion)
 		{
 			result = version switch
 			{

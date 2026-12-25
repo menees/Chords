@@ -15,6 +15,8 @@ internal sealed partial class DisplaySettingsForm : VerticalStackLayout
 	private const int ControlSpacing = 10;
 	private readonly bool sparse;
 	private readonly DisplayProfile fallback;
+	private readonly string? unavailableNotation;
+	private readonly string? unavailableNotationLabel;
 	private readonly Picker theme = new();
 	private readonly Picker font = new();
 	private readonly Microsoft.Maui.Controls.Entry size = new() { Keyboard = Keyboard.Numeric };
@@ -29,7 +31,7 @@ internal sealed partial class DisplaySettingsForm : VerticalStackLayout
 
 	#region Internal API
 
-	internal DisplaySettingsForm(DisplayOverride? patch, DisplayProfile fallback, bool sparse)
+	internal DisplaySettingsForm(DisplayOverride? patch, DisplayProfile fallback, bool sparse, string[] availableNotations)
 	{
 		this.sparse = sparse;
 		this.fallback = fallback;
@@ -38,7 +40,14 @@ internal sealed partial class DisplaySettingsForm : VerticalStackLayout
 		this.SetChoices(this.font, Enum.GetNames<DisplayFontFamily>());
 		this.SetChoices(this.columns, "Automatic (fill width)", "1", "2", "3", "4");
 		this.SetChoices(this.diagrams, "Show", "Hide");
-		this.SetChoices(this.notation, "Letter", "Nashville", "Roman");
+		if (sparse && patch?.NotationSystem is string saved && !availableNotations.Contains(saved, StringComparer.Ordinal))
+		{
+			this.unavailableNotation = saved;
+			this.unavailableNotationLabel = $"{saved} (unavailable)";
+			availableNotations = [.. availableNotations, this.unavailableNotationLabel];
+		}
+
+		this.SetChoices(this.notation, availableNotations);
 		this.size.Placeholder = sparse ? Inherit : string.Empty;
 		this.spacing.Placeholder = sparse ? Inherit : string.Empty;
 		this.LoadValues(patch);
@@ -70,6 +79,7 @@ internal sealed partial class DisplaySettingsForm : VerticalStackLayout
 		int automatic = this.sparse ? 1 : 0;
 		int selected = this.columns.SelectedIndex;
 		bool preserveColumns = selected == this.original.Columns;
+		string? notationChoice = ReadChoice(this.notation);
 		return new()
 		{
 			Theme = ReadChoice(this.theme),
@@ -79,7 +89,7 @@ internal sealed partial class DisplaySettingsForm : VerticalStackLayout
 			Columns = preserveColumns ? this.originalPatch?.Columns : selected > automatic ? selected - automatic : null,
 			AutoColumns = preserveColumns ? this.originalPatch?.AutoColumns : selected < automatic ? null : selected == automatic,
 			ShowChords = ReadChoice(this.diagrams) switch { "Show" => true, "Hide" => false, _ => null },
-			NotationSystem = ReadChoice(this.notation),
+			NotationSystem = notationChoice == this.unavailableNotationLabel ? this.unavailableNotation : notationChoice,
 		};
 	}
 
@@ -114,7 +124,9 @@ internal sealed partial class DisplaySettingsForm : VerticalStackLayout
 			: patch?.Columns is int count ? automatic + count
 			: patch?.AutoColumns == false ? automatic + this.fallback.Columns : 0;
 		this.diagrams.SelectedItem = patch?.ShowChords switch { true => "Show", false => "Hide", _ => Inherit };
-		this.notation.SelectedItem = patch?.NotationSystem ?? Inherit;
+		this.notation.SelectedItem = patch?.NotationSystem is string saved
+			? saved == this.unavailableNotation ? this.unavailableNotationLabel : saved
+			: Inherit;
 	}
 
 	private Values ReadValues() => new(

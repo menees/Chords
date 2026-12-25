@@ -97,6 +97,10 @@ public sealed class SetlistEdit
 		entry.InstrumentProfileId = instrumentId;
 	}
 
+	/// <summary>Stages a local exception to the setlist's performance preset.</summary>
+	public void SetEntryPreset(Guid entryId, PerformancePreset? preset)
+		=> this.Value.Entries.Single(entry => entry.Id == entryId).PerformancePreset = preset;
+
 	public void RequestDeletion()
 	{
 		if (!this.Value.IsArchived)
@@ -110,6 +114,21 @@ public sealed class SetlistEdit
 	#endregion
 
 	#region Internal Methods
+
+	internal static Setlist Duplicate(Setlist source, string name, Guid deviceId, DateTimeOffset now)
+	{
+		Setlist copy = Copy(source);
+		copy.Id = Guid.CreateVersion7();
+		copy.Name = name.Trim();
+		copy.IsArchived = false;
+		copy.Revision = RevisionStamp.Initial(deviceId, now);
+		foreach (SetlistEntry entry in copy.Entries)
+		{
+			entry.Id = Guid.CreateVersion7();
+		}
+
+		return copy;
+	}
 
 	internal Setlist Validate(ChordDatabase database)
 	{
@@ -155,6 +174,7 @@ public sealed class SetlistEdit
 		current.Name = this.Value.Name.Trim();
 		current.Date = this.Value.Date;
 		current.Notes = this.Value.Notes;
+		current.PerformancePreset = this.Value.PerformancePreset;
 		current.IsArchived = this.Value.IsArchived;
 		current.Entries = [.. this.Value.Entries.Select(CopyEntry)];
 		current.Revision = BookApplicationSession.NextRevision(current.Revision, deviceId, now);
@@ -166,14 +186,15 @@ public sealed class SetlistEdit
 
 	private static Setlist Copy(Setlist source) => new()
 	{
-		Id = source.Id, Name = source.Name, Notes = source.Notes, Date = source.Date, IsArchived = source.IsArchived,
+		Id = source.Id, Name = source.Name, PerformancePreset = source.PerformancePreset, Notes = source.Notes, Date = source.Date,
+		IsArchived = source.IsArchived,
 		Entries = [.. source.Entries.Select(CopyEntry)],
 		Revision = new() { Revision = source.Revision.Revision, DeviceId = source.Revision.DeviceId, ModifiedUtc = source.Revision.ModifiedUtc },
 	};
 
 	private static SetlistEntry CopyEntry(SetlistEntry entry) => new()
 	{
-		Id = entry.Id, SongId = entry.SongId, PreferredSongFileId = entry.PreferredSongFileId,
+		Id = entry.Id, SongId = entry.SongId, PerformancePreset = entry.PerformancePreset, PreferredSongFileId = entry.PreferredSongFileId,
 		InstrumentProfileId = entry.InstrumentProfileId, TransposeSemitones = entry.TransposeSemitones,
 	};
 

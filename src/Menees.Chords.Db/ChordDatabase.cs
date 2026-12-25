@@ -4,7 +4,10 @@ namespace Menees.Chords.Db;
 public sealed class ChordDatabase
 {
 	/// <summary>Gets the current database schema version.</summary>
-	public const int CurrentSchemaVersion = 2;
+	public const int CurrentSchemaVersion = 3;
+
+	/// <summary>Last schema with multiple active charts and instrument assignments.</summary>
+	public const int LegacySchemaVersion = 2;
 
 	/// <summary>Gets or sets the database identifier.</summary>
 	public Guid Id { get; set; }

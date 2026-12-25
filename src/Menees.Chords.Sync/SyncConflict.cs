@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Menees.Chords.Sync;
 
 public sealed class SyncConflict
@@ -17,4 +19,8 @@ public sealed class SyncConflict
 	public SyncSide Winner { get; }
 
 	public SyncSide Discarded { get; }
+
+	/// <summary>Gets a description when the winner alone does not explain the resolution.</summary>
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? Resolution { get; init; }
 }

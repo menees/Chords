@@ -60,7 +60,11 @@ public sealed class FluentIconSplitButtonHandler : ViewHandler<FluentIconSplitBu
 				item.Icon = FluentIconSource.Create(action.Icon);
 			}
 
-			ToolTipService.SetToolTip(item, action.Description ?? action.Text);
+			if (!string.IsNullOrWhiteSpace(action.Description) && action.Description != action.Text)
+			{
+				ToolTipService.SetToolTip(item, action.Description);
+			}
+
 			item.Click += (_, _) => action.Invoke();
 			menu.Items.Add(item);
 		}

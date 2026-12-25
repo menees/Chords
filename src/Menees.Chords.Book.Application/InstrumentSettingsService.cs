@@ -359,11 +359,11 @@ public sealed class InstrumentSettingsService
 
 	// The reference capo mode describes whether authored chords are already shapes (None),
 	// concert chords (Down), or chords to raise again (Up). Key metadata remains sounding pitch.
-	internal int GetSourceSoundingOffset(Song song)
+	internal CapoBehavior GetSourceCapoBehavior(Guid songId, Guid fileId, int? catalogCapo)
 	{
-		int capo = GetCatalogCapo(song) ?? 0;
-		SongInstrumentSetting? reference = capo == 0 ? null : this.GetReferenceSetting(song.Id);
-		return PerformanceTranspose.GetShownSemitones(0, capo, reference?.CapoBehavior ?? CapoBehavior.DisplayOnly) + capo;
+		SongInstrumentSetting? reference = catalogCapo is null ? null : this.GetReferenceSetting(songId);
+		return reference is not null && (reference.PreferredSongFileId is null || reference.PreferredSongFileId == fileId)
+			? reference.CapoBehavior : CapoBehavior.DisplayOnly;
 	}
 
 	internal SongInstrumentOptions GetEffectiveOptions(Song song, InstrumentProfile profile)

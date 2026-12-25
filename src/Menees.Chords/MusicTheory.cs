@@ -17,7 +17,7 @@ internal static class MusicTheory
 
 	#region Internal Methods
 
-	internal static string ChangeNoteNotation(string note, Notation source, Notation target, Key key)
+	internal static string ChangeNoteNotation(string note, Notation source, Notation target, Key? key)
 	{
 		int pitch = source switch
 		{
@@ -30,13 +30,13 @@ internal static class MusicTheory
 		string result;
 		if (target == Notation.Name)
 		{
-			int absolutePitch = source == Notation.Name ? pitch : Mod(GetNamedPitch(key.Root) + pitch);
+			int absolutePitch = Mod(GetNamedPitch(key!.Root) + pitch);
 			bool useSharps = PrefersSharps(key.Root, note);
 			result = (useSharps ? SharpNotes : FlatNotes)[absolutePitch];
 		}
 		else
 		{
-			int relativePitch = source == Notation.Name ? Mod(pitch - GetNamedPitch(key.Root)) : pitch;
+			int relativePitch = source == Notation.Name ? Mod(pitch - GetNamedPitch(key!.Root)) : pitch;
 			(int degree, int accidental) = GetDegree(relativePitch);
 			string prefix = accidental switch
 			{

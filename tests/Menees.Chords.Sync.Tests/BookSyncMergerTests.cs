@@ -146,7 +146,7 @@ public sealed class BookSyncMergerTests
 		BookMergeBase baseline = BookSyncMerger.CreateBase(local);
 		DeleteSheet(cloud);
 		local.SongFiles[0].ContentHash = new string('E', 64);
-		Should.Throw<SyncMergeException>(() => Merge(local, cloud, baseline));
+		Should.Throw<SyncMergeException>(() => Merge(local, cloud, baseline)).Details.Single().ShouldContain("Sheet “One.txt” · Song “One”");
 		Should.Throw<SyncMergeException>(() => Merge(local, cloud, null));
 	}
 
@@ -159,6 +159,158 @@ public sealed class BookSyncMergerTests
 		Should.Throw<SyncMergeException>(() => Merge(local, cloud, baseline));
 		baseline.BookId = Guid.NewGuid();
 		Should.Throw<SyncMergeException>(() => Merge(local, cloud, baseline));
+	}
+
+	[TestMethod]
+	public void IdenticalAssignmentsConsolidateInEitherDirectionAndAnUnchangedReplicaCanCatchUp()
+	{
+		ChordDatabase local = CreateBook();
+		Guid profile = Guid.NewGuid();
+		local.InstrumentProfiles.Add(new() { Id = profile, Name = "Bass Guitar" });
+		ChordDatabase cloud = Copy(local);
+		BookMergeBase baseline = BookSyncMerger.CreateBase(local);
+		local.SongInstrumentSettings.Add(new() { Id = Guid.NewGuid(), SongId = local.Songs[0].Id, InstrumentProfileId = profile, CapoFret = 2 });
+		cloud.SongInstrumentSettings.Add(new() { Id = Guid.NewGuid(), SongId = cloud.Songs[0].Id, InstrumentProfileId = profile, CapoFret = 2 });
+		string beforeLocal = DatabaseJson.Serialize(local), beforeCloud = DatabaseJson.Serialize(cloud);
+		Guid[] ids = [.. local.SongInstrumentSettings.Concat(cloud.SongInstrumentSettings).Select(setting => setting.Id).Order()];
+
+		BookMergeResult merged = Merge(local, cloud, baseline);
+		merged.Database.SongInstrumentSettings.Single().Id.ShouldBe(ids[0]);
+		merged.Database.Tombstones.Single().EntityId.ShouldBe(ids[1]);
+		merged.Conflicts.ShouldBeEmpty();
+		Merge(cloud, local, baseline).Database.SongInstrumentSettings.Single().Id.ShouldBe(ids[0]);
+		DatabaseJson.Serialize(local).ShouldBe(beforeLocal);
+		DatabaseJson.Serialize(cloud).ShouldBe(beforeCloud);
+
+		ChordDatabase stale = local.SongInstrumentSettings.Single().Id == ids[1] ? local : cloud;
+		BookMergeBase staleBase = BookSyncMerger.CreateBase(stale);
+		merged.Database.SongInstrumentSettings.Single().CapoFret = 3;
+		BookMergeResult caughtUp = Merge(stale, merged.Database, staleBase);
+		caughtUp.Database.SongInstrumentSettings.Single().CapoFret.ShouldBe(3);
+		caughtUp.Database.Tombstones.Single().EntityId.ShouldBe(ids[1]);
+		caughtUp.Conflicts.ShouldBeEmpty();
+
+		stale.SongInstrumentSettings.Single().CapoFret = 4;
+		BookMergeResult keptEdit = Merge(stale, merged.Database, staleBase);
+		keptEdit.Database.SongInstrumentSettings.Single().Id.ShouldBe(ids[0]);
+		keptEdit.Database.SongInstrumentSettings.Single().CapoFret.ShouldBe(4);
+		keptEdit.Conflicts.Single().Resolution.ShouldNotBeNull().ShouldContain("edited assignment");
+		keptEdit.Database.Tombstones.Single().EntityId.ShouldBe(ids[1]);
+		BookMergeResult keptReplacement = Merge(merged.Database, stale, staleBase);
+		keptReplacement.Database.SongInstrumentSettings.Single().CapoFret.ShouldBe(3);
+		keptReplacement.Conflicts.Single().Resolution.ShouldNotBeNull().ShouldContain("replacement assignment");
+	}
+
+	[TestMethod]
+	[DataRow(true)]
+	[DataRow(false)]
+	public void TwoWayKeepsLocalEditOrRemovalAcrossAnAssignmentDeletion(bool localEdited)
+	{
+		ChordDatabase local = CreateBook();
+		Guid profile = Guid.NewGuid(), assignment = Guid.NewGuid(), song = local.Songs[0].Id;
+		local.InstrumentProfiles.Add(new() { Id = profile, Name = "Bass Guitar" });
+		local.SongInstrumentSettings.Add(new() { Id = assignment, SongId = song, InstrumentProfileId = profile });
+		ChordDatabase cloud = Copy(local);
+		BookMergeBase baseline = BookSyncMerger.CreateBase(local);
+		ChordDatabase editor = localEdited ? local : cloud, remover = localEdited ? cloud : local;
+		editor.SongInstrumentSettings.Single().TransposeSemitones = 3;
+		remover.SongInstrumentSettings.Clear();
+		remover.Tombstones.Add(new() { EntityId = assignment, EntityType = nameof(SongInstrumentSetting) });
+		cloud.Songs[1].Title = "Unrelated cloud edit";
+		cloud.Songs[1].Revision = RevisionStamp.Initial(Device, Now.AddMinutes(-1));
+		local.Songs[1].Revision = RevisionStamp.Initial(Device, Now.AddMinutes(-5));
+
+		BookMergeResult result = Merge(local, cloud, baseline);
+		result.Database.Songs.Single(item => item.Id == cloud.Songs[1].Id).Title.ShouldBe("Unrelated cloud edit");
+		result.Database.Tombstones.Single().EntityId.ShouldBe(assignment);
+		result.Conflicts.Single().Winner.ShouldBe(SyncSide.Local);
+		if (localEdited)
+		{
+			SongInstrumentSetting kept = result.Database.SongInstrumentSettings.Single();
+			kept.Id.ShouldNotBe(assignment);
+			kept.TransposeSemitones.ShouldBe(3);
+			Merge(local, cloud, baseline).Database.SongInstrumentSettings.Single().Id.ShouldBe(kept.Id);
+			result.Conflicts.Single().Resolution.ShouldNotBeNull().ShouldContain("edited assignment");
+		}
+		else
+		{
+			result.Database.SongInstrumentSettings.ShouldBeEmpty();
+			result.Conflicts.Single().Resolution.ShouldNotBeNull().ShouldContain("removal of the assignment");
+		}
+
+		BookMergeResult deferred = Merge(local, cloud, null);
+		ChordDatabase cloudTarget = deferred.CloudTarget.ShouldNotBeNull();
+		deferred.Database.Songs.Single(item => item.Id == cloud.Songs[1].Id).Title.ShouldBe("Unrelated cloud edit");
+		cloudTarget.Songs.Single(item => item.Id == cloud.Songs[1].Id).Title.ShouldBe("Unrelated cloud edit");
+		ChordDatabase keptSide = localEdited ? deferred.Database : cloudTarget;
+		ChordDatabase removedSide = localEdited ? cloudTarget : deferred.Database;
+		keptSide.SongInstrumentSettings.Single().Id.ShouldBe(assignment);
+		keptSide.SongInstrumentSettings.Single().TransposeSemitones.ShouldBe(3);
+		keptSide.Tombstones.ShouldBeEmpty();
+		removedSide.SongInstrumentSettings.ShouldBeEmpty();
+		removedSide.Tombstones.Single().EntityId.ShouldBe(assignment);
+		SyncConflict skipped = deferred.Conflicts.Single(conflict => conflict.Winner == SyncSide.Neither);
+		skipped.EntityId.ShouldBe($"SongInstrumentSetting:{assignment:D}");
+		skipped.Discarded.ShouldBe(SyncSide.Neither);
+		Should.Throw<SyncMergeException>(() => BookSyncMerger.Merge(local, cloud, baseline, SyncDirection.UpdateCloud, Device, Now));
+	}
+
+	[TestMethod]
+	public void DeferredAssignmentCannotBeRetainedWithItsPreferredSheetDeleted()
+	{
+		ChordDatabase local = CreateBook();
+		Guid profile = Guid.NewGuid(), assignment = Guid.NewGuid();
+		local.InstrumentProfiles.Add(new() { Id = profile, Name = "Bass Guitar" });
+		BookMergeBase baseline = BookSyncMerger.CreateBase(local);
+		ChordDatabase cloud = Copy(local);
+		local.SongInstrumentSettings.Add(new()
+		{
+			Id = assignment, SongId = local.Songs[0].Id, InstrumentProfileId = profile, PreferredSongFileId = local.SongFiles.Single().Id,
+		});
+		cloud.Tombstones.Add(new() { EntityId = assignment, EntityType = nameof(SongInstrumentSetting) });
+		DeleteSheet(cloud);
+
+		SyncMergeException error = Should.Throw<SyncMergeException>(() => Merge(local, cloud, baseline));
+		error.Details.ShouldContain(detail => detail.Contains("Bass Guitar", StringComparison.Ordinal)
+			&& detail.Contains("One", StringComparison.Ordinal));
+	}
+
+	[TestMethod]
+	public void TwoWayKeepsLocalConcurrentAssignmentEditsAndTakesUnilateralCloudUpdates()
+	{
+		ChordDatabase local = CreateBook();
+		Guid profile = Guid.NewGuid();
+		local.InstrumentProfiles.Add(new() { Id = profile, Name = "Bass Guitar" });
+		local.SongInstrumentSettings = [.. local.Songs.Select(song => new SongInstrumentSetting
+		{
+			Id = Guid.NewGuid(), SongId = song.Id, InstrumentProfileId = profile,
+		})];
+		ChordDatabase cloud = Copy(local);
+		BookMergeBase baseline = BookSyncMerger.CreateBase(local);
+		local.SongInstrumentSettings[0].TransposeSemitones = 3;
+		local.SongInstrumentSettings[0].Revision.ModifiedUtc = Now.AddMinutes(-15);
+		cloud.SongInstrumentSettings[0].TransposeSemitones = 5;
+		cloud.SongInstrumentSettings[0].Revision.ModifiedUtc = Now;
+		cloud.SongInstrumentSettings[1].TransposeSemitones = 7;
+
+		BookMergeResult result = Merge(local, cloud, baseline);
+		result.Database.SongInstrumentSettings.Single(setting => setting.SongId == local.Songs[0].Id).TransposeSemitones.ShouldBe(3);
+		result.Database.SongInstrumentSettings.Single(setting => setting.SongId == local.Songs[1].Id).TransposeSemitones.ShouldBe(7);
+		result.Conflicts.Single().Winner.ShouldBe(SyncSide.Local);
+	}
+
+	[TestMethod]
+	public void SetlistReferenceNamesTheEntryAndTheDeletedSong()
+	{
+		ChordDatabase local = CreateBook(), cloud = Copy(local);
+		BookMergeBase baseline = BookSyncMerger.CreateBase(local);
+		Song deleted = cloud.Songs[1];
+		cloud.Songs.RemoveAt(1);
+		cloud.Tombstones.Add(new() { EntityType = nameof(Song), EntityId = deleted.Id });
+		local.Setlists.Add(new() { Id = Guid.NewGuid(), Name = "Rehearsal", Entries = [new() { Id = Guid.NewGuid(), SongId = deleted.Id }] });
+
+		SyncMergeException error = Should.Throw<SyncMergeException>(() => Merge(local, cloud, baseline));
+		error.Details.Single().ShouldContain("Setlist “Rehearsal” · Entry 1 · Song “Two”");
 	}
 
 	[TestMethod]
@@ -220,6 +372,7 @@ public sealed class BookSyncMergerTests
 	private static ChordDatabase CreateBook()
 	{
 		ChordDatabase result = ChordDatabase.Create("Test", Device, Now);
+		result.SchemaVersion = ChordDatabase.LegacySchemaVersion;
 		result.Songs = [new() { Id = Guid.NewGuid(), Title = "One" }, new() { Id = Guid.NewGuid(), Title = "Two" }];
 		Guid id = Guid.NewGuid();
 		result.SongFiles.Add(new()

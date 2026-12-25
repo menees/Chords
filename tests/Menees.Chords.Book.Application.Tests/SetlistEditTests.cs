@@ -29,7 +29,7 @@ public sealed class SetlistEditTests
 		{
 			Guid device = Guid.NewGuid();
 			using FileSystemBookStore store = new(root);
-			BookLocation location = await store.CreateBookAsync("Draft", device, token);
+			BookLocation location = await store.CreateLegacyBookAsync("Draft", device, token);
 			BookApplicationSession app = new();
 			await app.ActivateAsync(store, location, token);
 			Guid zulu = await app.CreateSongAsync("Zulu", ["Artist"], [], "[C]Zulu", device, token);
@@ -71,6 +71,11 @@ public sealed class SetlistEditTests
 				saved.Entries.Select(entry => entry.Id).ShouldBe([ids[1], ids[2], ids[0]]);
 				saved.Entries[2].PreferredSongFileId.ShouldBe(fileId);
 				saved.Entries[2].TransposeSemitones.ShouldBe(3);
+				Guid duplicateId = await app.DuplicateSetlistAsync(list, "Copy", device, token);
+				Setlist duplicate = identity.Setlists.Single(item => item.Id == duplicateId);
+				duplicate.Entries[2].PreferredSongFileId.ShouldBe(fileId);
+				duplicate.Entries[2].TransposeSemitones.ShouldBe(3);
+				saved.Revision.Revision.ShouldBe(revision + 1);
 				DatabaseValidation.Validate(identity).ShouldBeEmpty();
 			}
 			finally
@@ -88,6 +93,49 @@ public sealed class SetlistEditTests
 				Directory.Delete(root, recursive: true);
 			}
 		}
+	}
+
+	[TestMethod]
+	public async Task DuplicateCreatesActiveIndependentCopyWithNewIdentitiesAndPreservesPerformanceSettings()
+	{
+		var token = this.TestContext.CancellationToken;
+		Guid device = Guid.NewGuid();
+		InMemoryBookStore store = new();
+		BookLocation location = await store.CreateBookAsync("Duplicates", device, token);
+		BookApplicationSession app = new();
+		await app.ActivateAsync(store, location, token);
+		Guid song = await app.CreateSongAsync("Song", [], [], "[C]Song", device, token);
+		Guid list = await app.CreateSetlistAsync("Practice", device, token);
+		var ids = await app.AddSongsToSetlistAsync(list, [song, song], device, token);
+		SetlistEdit draft = app.GetSetlistEdit(list);
+		draft.Value.IsArchived = true;
+		draft.Value.Notes = "Rehearsal";
+		draft.Value.Date = new DateOnly(2026, 12, 27);
+		draft.Value.PerformancePreset = PerformancePreset.Bass;
+		draft.SetEntryPreset(ids[1], PerformancePreset.Song);
+		await app.SaveSetlistEditAsync(draft, device, token);
+		string name = app.GetDuplicateSetlistName(list);
+		name.ShouldBe("Copy of Practice");
+		Guid copyId = await app.DuplicateSetlistAsync(list, "  " + name + "  ", device, token);
+		app.GetDuplicateSetlistName(list).ShouldBe("Copy of Practice (2)");
+		await app.ReloadAsync(token);
+		Setlist copy = app.Database!.Setlists.Single(item => item.Id == copyId);
+		copy.Id.ShouldNotBe(list);
+		copy.Name.ShouldBe(name);
+		copy.IsArchived.ShouldBeFalse();
+		copy.Revision.Revision.ShouldBe(1);
+		copy.Date.ShouldBe(draft.Value.Date);
+		copy.Notes.ShouldBe(draft.Value.Notes);
+		copy.PerformancePreset.ShouldBe(PerformancePreset.Bass);
+		copy.Entries.Select(entry => entry.SongId).ShouldBe([song, song]);
+		copy.Entries.Select(entry => entry.Id).Intersect(ids).ShouldBeEmpty();
+		copy.Entries[0].PerformancePreset.ShouldBeNull();
+		copy.Entries[1].PerformancePreset.ShouldBe(PerformancePreset.Song);
+		await app.RemoveSetlistEntryAsync(copyId, copy.Entries[0].Id, device, token);
+		Setlist source = app.Database.Setlists.Single(item => item.Id == list);
+		source.IsArchived.ShouldBeTrue();
+		source.Entries.Select(entry => entry.Id).ShouldBe(ids);
+		app.Database.SongFiles.Count.ShouldBe(1);
 	}
 
 	[TestMethod]
@@ -138,12 +186,16 @@ public sealed class SetlistEditTests
 		BookApplicationSession app = new();
 		await app.ActivateAsync(store, location, token);
 		Guid list = await app.CreateSetlistAsync("Original", device, token);
+		BookApplicationSession other = new();
+		await other.ActivateAsync(store, location, token);
 		SetlistEdit draft = app.GetSetlistEdit(list);
 		draft.Value.Name = "Keep this input";
 		string before = await store.ReadDatabaseJsonAsync(location, token);
 		ChordDatabase external = DatabaseJson.Deserialize(before);
 		external.Setlists.Single().Name = "External change";
 		string changed = await store.CommitMetadataAsync(location, before, external, token);
+		await Should.ThrowAsync<BookStoreConcurrencyException>(() => other.DuplicateSetlistAsync(list, "Copy", device, token));
+		(await store.ReadDatabaseJsonAsync(location, token)).ShouldBe(changed);
 		await Should.ThrowAsync<BookStoreConcurrencyException>(() => app.SaveSetlistEditAsync(draft, device, token));
 		draft.Value.Name.ShouldBe("Keep this input");
 		draft.HasChanges.ShouldBeTrue();
@@ -224,6 +276,13 @@ public sealed class SetlistEditTests
 		Setlist saved = app.Database!.Setlists.Single();
 		saved.Entries.Select(entry => entry.Id).ToHashSet().SetEquals(ids).ShouldBeTrue();
 		saved.Entries.Take(Count / 2).ShouldAllBe(entry => entry.SongId == alpha);
+		timer.Restart();
+		Guid copyId = await app.DuplicateSetlistAsync(list, "Large copy", device, token);
+		long duplicated = timer.ElapsedMilliseconds;
+		Setlist copy = app.Database.Setlists.Single(item => item.Id == copyId);
+		copy.Entries.Select(entry => entry.SongId).ShouldBe(saved.Entries.Select(entry => entry.SongId));
+		copy.Entries.Select(entry => entry.Id).Intersect(ids).ShouldBeEmpty();
+		this.TestContext.WriteLine($"10,000-entry setlist: duplicate/save {duplicated} ms.");
 		this.TestContext.WriteLine($"10,000-entry setlist: sort {sorting} ms; sort/save {total} ms; all occurrence identities retained.");
 	}
 

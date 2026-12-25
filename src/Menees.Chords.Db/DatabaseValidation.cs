@@ -23,7 +23,9 @@ public static class DatabaseValidation
 		}
 		else
 		{
-			if (database.SchemaVersion != ChordDatabase.CurrentSchemaVersion)
+			const int MaximumSemitones = 24;
+			bool singleChart = database.SchemaVersion == ChordDatabase.CurrentSchemaVersion;
+			if (!singleChart && database.SchemaVersion != ChordDatabase.LegacySchemaVersion)
 			{
 				problems.Add(new("schemaVersion", $"Expected {ChordDatabase.CurrentSchemaVersion}."));
 			}
@@ -41,8 +43,20 @@ public static class DatabaseValidation
 			ValidateUniqueIds(database.Setlists.Select(item => item.Id), "setlists", problems);
 			ValidateUniqueIds(database.CustomTabs.Select(item => item.Id), "customTabs", problems);
 
+			if (singleChart && database.SongInstrumentSettings.Count > 0)
+			{
+				problems.Add(new("songInstrumentSettings", "Save one set of performance settings on each song."));
+			}
+
 			foreach (Song song in database.Songs)
 			{
+				if (song.Performance is null || song.Performance.CapoFret is < 0 or > MaximumSemitones
+					|| song.Performance.TransposeSemitones is < -MaximumSemitones or > MaximumSemitones
+					|| song.Performance.WrittenToSoundingSemitones is < 0 or > MaximumSemitones)
+				{
+					problems.Add(new($"songs[{song.Id}].performance", "Choose a capo from 0 to 24 and a transpose from -24 to +24."));
+				}
+
 				if (song.MetadataOverrides is null || song.MetadataOverrides.Any(pair => !IsCanonicalMetadataName(pair.Key)
 					|| pair.Value is null || pair.Value.Any(value => value is null)))
 				{
@@ -55,12 +69,18 @@ public static class DatabaseValidation
 			HashSet<Guid> profileIds = [.. database.InstrumentProfiles.Select(item => item.Id)];
 			ValidateInstrumentDefaults(database, profileIds, problems);
 
+			HashSet<Guid> activeSongs = [];
 			HashSet<string> paths = new(PortableManagedFileName.Comparer);
 			for (int index = 0; index < database.SongFiles.Count; index++)
 			{
 				SongFile file = database.SongFiles[index];
 				string path = $"songFiles[{index}]";
 				RequireId(file.Id, path + ".id", problems);
+				if (singleChart && !file.IsArchived && file.RecoveryVersion is null && !activeSongs.Add(file.SongId))
+				{
+					problems.Add(new(path, "A song can have only one active chart. Import another arrangement as a separate song."));
+				}
+
 				if (!songIds.Contains(file.SongId))
 				{
 					problems.Add(new(path + ".songId", "The referenced song does not exist."));
@@ -100,31 +120,7 @@ public static class DatabaseValidation
 				ValidateOptionalFile(setting.PreferredSongFileId, setting.SongId, filesById, path, problems);
 			}
 
-			foreach ((Setlist setlist, int setlistIndex) in database.Setlists.Select((value, index) => (value, index)))
-			{
-				if (setlist.Entries is null)
-				{
-					problems.Add(new($"setlists[{setlistIndex}].entries", "The ordered entries collection cannot be null."));
-					continue;
-				}
-
-				ValidateUniqueIds(setlist.Entries.Select(item => item.Id), $"setlists[{setlistIndex}].entries", problems);
-				foreach ((SetlistEntry entry, int entryIndex) in setlist.Entries.Select((value, index) => (value, index)))
-				{
-					string path = $"setlists[{setlistIndex}].entries[{entryIndex}]";
-					if (!songIds.Contains(entry.SongId))
-					{
-						problems.Add(new(path + ".songId", "The referenced song does not exist."));
-					}
-
-					if (entry.InstrumentProfileId is Guid profileId && !profileIds.Contains(profileId))
-					{
-						problems.Add(new(path + ".instrumentProfileId", "The referenced instrument profile does not exist."));
-					}
-
-					ValidateOptionalFile(entry.PreferredSongFileId, entry.SongId, filesById, path, problems);
-				}
-			}
+			ValidateSetlists(database, songIds, profileIds, filesById, singleChart, problems);
 		}
 
 		return problems;
@@ -143,6 +139,56 @@ public static class DatabaseValidation
 	#endregion
 
 	#region Private Methods
+
+	private static void ValidateSetlists(
+		ChordDatabase database,
+		HashSet<Guid> songIds,
+		HashSet<Guid> profileIds,
+		Dictionary<Guid, SongFile> filesById,
+		bool singleChart,
+		List<ValidationProblem> problems)
+	{
+		foreach ((Setlist setlist, int setlistIndex) in database.Setlists.Select((value, index) => (value, index)))
+		{
+			if (!Enum.IsDefined(setlist.PerformancePreset))
+			{
+				problems.Add(new($"setlists[{setlistIndex}].performancePreset", "Choose a supported performance preset."));
+			}
+
+			if (setlist.Entries is null)
+			{
+				problems.Add(new($"setlists[{setlistIndex}].entries", "The ordered entries collection cannot be null."));
+				continue;
+			}
+
+			ValidateUniqueIds(setlist.Entries.Select(item => item.Id), $"setlists[{setlistIndex}].entries", problems);
+			foreach ((SetlistEntry entry, int entryIndex) in setlist.Entries.Select((value, index) => (value, index)))
+			{
+				string path = $"setlists[{setlistIndex}].entries[{entryIndex}]";
+				if (!songIds.Contains(entry.SongId))
+				{
+					problems.Add(new(path + ".songId", "The referenced song does not exist."));
+				}
+
+				if (entry.PerformancePreset is PerformancePreset preset && !Enum.IsDefined(preset))
+				{
+					problems.Add(new(path, "Choose a supported performance preset."));
+				}
+
+				if (singleChart && (entry.PreferredSongFileId is not null || entry.InstrumentProfileId is not null))
+				{
+					problems.Add(new(path, "Choose the song arrangement directly and use the setlist performance preset."));
+				}
+
+				if (entry.InstrumentProfileId is Guid profileId && !profileIds.Contains(profileId))
+				{
+					problems.Add(new(path + ".instrumentProfileId", "The referenced instrument profile does not exist."));
+				}
+
+				ValidateOptionalFile(entry.PreferredSongFileId, entry.SongId, filesById, path, problems);
+			}
+		}
+	}
 
 	private static void ValidateInstrumentDefaults(ChordDatabase database, HashSet<Guid> profileIds, List<ValidationProblem> problems)
 	{

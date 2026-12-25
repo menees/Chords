@@ -43,9 +43,13 @@ public sealed class BookSyncChanges
 		this.UploadedSetlists = document.Direction == SyncDirection.UpdateThisDevice ? []
 			: ChangedSetlists(target.Setlists, cloud?.Setlists ?? []);
 		this.DownloadedSetlists = ChangedSetlists(target.Setlists, local.Setlists);
+		List<SongInstrumentSetting>? changedIds = document.Direction == SyncDirection.TwoWay ? [] : null;
+		ChordDatabase cloudTarget = document.GetCloudTargetDatabase();
 		this.UploadedInstruments = document.Direction == SyncDirection.UpdateThisDevice ? []
-			: ChangedInstruments(target, cloud, songs, this.UploadedSetlists);
-		this.DownloadedInstruments = ChangedInstruments(target, local, songs, this.DownloadedSetlists);
+			: ChangedInstruments(cloudTarget, cloud, songs, this.UploadedSetlists, changedIds);
+		this.DownloadedInstruments = ChangedInstruments(target, local, songs, this.DownloadedSetlists, changedIds);
+		this.ConsolidatedAssignments = changedIds is { Count: > 0 } && cloud is not null
+			? DescribeConsolidatedAssignments(changedIds, target, local, cloud, songs) : [];
 		HashSet<Guid> retained = [.. target.Setlists.Select(list => list.Id)];
 		this.RemovedLocalSetlists = Array.AsReadOnly(local.Setlists.Where(list => !retained.Contains(list.Id))
 			.Select(list => new SyncSetlistDetail(list.Id, list.Name)).ToArray());
@@ -63,6 +67,7 @@ public sealed class BookSyncChanges
 		this.RemovedLocalSetlists = [];
 		this.RemovedCloudSetlists = [];
 		this.UploadedInstruments = [];
+		this.ConsolidatedAssignments = [];
 		this.DownloadedSheets = Array.AsReadOnly(downloaded.SongFiles.Select(file => CreateSheetDetail(file, songs[file.SongId], artists)).ToArray());
 		this.DownloadedSetlists = Array.AsReadOnly(downloaded.Setlists.Select(list => new SyncSetlistDetail(list.Id, list.Name)).ToArray());
 		this.DownloadedInstruments = ChangedInstruments(downloaded, null, songs, this.DownloadedSetlists);
@@ -90,6 +95,9 @@ public sealed class BookSyncChanges
 	/// <summary>Gets instrument catalog changes to apply to the local book.</summary>
 	public IReadOnlyList<SyncInstrumentDetail> DownloadedInstruments { get; }
 
+	/// <summary>Gets equivalent song assignments consolidated under one ID during Two-Way sync.</summary>
+	public IReadOnlyList<SyncInstrumentDetail> ConsolidatedAssignments { get; }
+
 	#endregion
 
 	#region Public Methods
@@ -104,6 +112,11 @@ public sealed class BookSyncChanges
 	#endregion
 
 	#region Internal Methods
+
+	internal static bool AssignmentOptionsEqual(SongInstrumentSetting left, SongInstrumentSetting right)
+		=> left.TransposeSemitones == right.TransposeSemitones && left.CapoFret == right.CapoFret && left.CapoBehavior == right.CapoBehavior
+			&& (left.ChordSpellingPreference ?? "Default") == (right.ChordSpellingPreference ?? "Default")
+			&& left.PreferredSongFileId == right.PreferredSongFileId;
 
 	internal static string SheetName(SongFile file)
 	{
@@ -136,7 +149,11 @@ public sealed class BookSyncChanges
 	}
 
 	private static ReadOnlyCollection<SyncInstrumentDetail> ChangedInstruments(
-		ChordDatabase target, ChordDatabase? baseline, Dictionary<Guid, Song> songs, IReadOnlyList<SyncSetlistDetail> changedSetlists)
+		ChordDatabase target,
+		ChordDatabase? baseline,
+		Dictionary<Guid, Song> songs,
+		IReadOnlyList<SyncSetlistDetail> changedSetlists,
+		List<SongInstrumentSetting>? changedIds = null)
 	{
 		Dictionary<Guid, InstrumentProfile> profiles = target.InstrumentProfiles.ToDictionary(item => item.Id);
 		Dictionary<Guid, InstrumentProfile> previousProfiles = (baseline?.InstrumentProfiles ?? []).ToDictionary(item => item.Id);
@@ -155,11 +172,13 @@ public sealed class BookSyncChanges
 		foreach (SongInstrumentSetting setting in target.SongInstrumentSettings)
 		{
 			if (!previous.Remove((setting.SongId, setting.InstrumentProfileId), out SongInstrumentSetting? old)
-				|| old.TransposeSemitones != setting.TransposeSemitones || old.CapoFret != setting.CapoFret
-				|| old.CapoBehavior != setting.CapoBehavior || old.ChordSpellingPreference != setting.ChordSpellingPreference
-				|| old.PreferredSongFileId != setting.PreferredSongFileId)
+				|| !AssignmentOptionsEqual(old, setting))
 			{
 				result.Add(new(profiles[setting.InstrumentProfileId].Name, songs[setting.SongId].Title, false));
+			}
+			else if (old.Id != setting.Id)
+			{
+				changedIds?.Add(setting);
 			}
 		}
 
@@ -183,6 +202,26 @@ public sealed class BookSyncChanges
 		if (changedSetlists.Count > 0)
 		{
 			AddEntryInstrumentChanges(target, baseline, songs, profiles, previousProfiles, changedSetlists, result);
+		}
+
+		return result.AsReadOnly();
+	}
+
+	private static ReadOnlyCollection<SyncInstrumentDetail> DescribeConsolidatedAssignments(
+		List<SongInstrumentSetting> changedIds, ChordDatabase target, ChordDatabase local, ChordDatabase cloud, Dictionary<Guid, Song> songs)
+	{
+		var localAssignments = local.SongInstrumentSettings.ToDictionary(setting => (setting.SongId, setting.InstrumentProfileId));
+		var cloudAssignments = cloud.SongInstrumentSettings.ToDictionary(setting => (setting.SongId, setting.InstrumentProfileId));
+		var profiles = target.InstrumentProfiles.ToDictionary(profile => profile.Id);
+		List<SyncInstrumentDetail> result = [];
+		foreach (SongInstrumentSetting setting in changedIds.DistinctBy(candidate => candidate.Id))
+		{
+			var pair = (setting.SongId, setting.InstrumentProfileId);
+			if (localAssignments.TryGetValue(pair, out SongInstrumentSetting? left)
+				&& cloudAssignments.TryGetValue(pair, out SongInstrumentSetting? right) && left.Id != right.Id && AssignmentOptionsEqual(left, right))
+			{
+				result.Add(new(profiles[setting.InstrumentProfileId].Name, songs[setting.SongId].Title, false));
+			}
 		}
 
 		return result.AsReadOnly();

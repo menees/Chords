@@ -1,5 +1,6 @@
 #region Using Directives
 
+using System.Collections.Frozen;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Menees.Chords.Book.Application;
@@ -24,13 +25,34 @@ public sealed partial class BookSession
 
 	#region Internal API
 
+	internal IReadOnlySet<string> EnabledNotations { get; private set; }
+
 	private string DeviceSettingsKey => "ChordBook.DeviceSettings." + this.DeviceId.ToString("D");
+
+	private string EnabledNotationsKey => "ChordBook.EnabledNotations." + this.DeviceId.ToString("D");
+
+	internal string[] GetAvailableNotations()
+	{
+		string? bookDefault = this.Database?.BookSettings.DefaultDisplayProfile.NotationSystem;
+		return [.. ChordNotationSettings.Choices.Where(choice => choice == bookDefault || this.EnabledNotations.Contains(choice))];
+	}
+
+	internal void SaveEnabledNotations(IEnumerable<string> choices)
+	{
+		var enabled = choices.ToFrozenSet(StringComparer.Ordinal);
+		if (!enabled.SetEquals(this.EnabledNotations))
+		{
+			Preferences.Default.Set(this.EnabledNotationsKey, string.Join('|', ChordNotationSettings.Choices.Where(enabled.Contains)));
+			this.EnabledNotations = enabled;
+		}
+	}
 
 	internal DisplayOverride? GetDeviceDisplayOverride(Guid? songId)
 		=> songId is Guid id ? LoadDeviceSettings(this.GetSongDeviceSettingsKey(id))?.Display : this.deviceSettings?.Display;
 
 	internal DisplayProfile GetEffectiveDisplaySettings(Guid? songId)
-		=> this.application.GetDisplaySettings(songId, this.deviceSettings, songId.HasValue ? this.GetDeviceDisplayOverride(songId) : null);
+		=> this.application.GetDisplaySettings(
+			songId, this.deviceSettings, songId.HasValue ? this.GetDeviceDisplayOverride(songId) : null, this.EnabledNotations);
 
 	internal Task SaveBookDisplayDefaultsAsync(DisplayProfile profile, CancellationToken cancellationToken = default)
 		=> Task.Run(() => this.application.SaveDisplaySettingsAsync(null, profile, this.DeviceId, cancellationToken), cancellationToken);
@@ -81,6 +103,15 @@ public sealed partial class BookSession
 		}
 
 		return result;
+	}
+
+	private FrozenSet<string> LoadEnabledNotations()
+	{
+		string? saved = Preferences.Default.Get<string?>(this.EnabledNotationsKey, null);
+		IEnumerable<string> choices = saved is null
+			? ChordNotationSettings.EnabledByDefault
+			: saved.Split('|', StringSplitOptions.RemoveEmptyEntries).Where(ChordNotationSettings.IsSupported);
+		return choices.ToFrozenSet(StringComparer.Ordinal);
 	}
 
 	private string GetSongDeviceSettingsKey(Guid songId) => FormattableString.Invariant($"{this.DeviceSettingsKey}.{this.Database!.Id:N}.{songId:N}");

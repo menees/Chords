@@ -49,7 +49,7 @@ public static class SongVersionComparisonService
 
 		SongVersionSide leftSide = await ReadSideAsync(store, location, left, cancellationToken, leftSetlists, leftInstruments).ConfigureAwait(false);
 		SongVersionSide rightSide = await ReadSideAsync(store, location, right, cancellationToken, rightSetlists, rightInstruments).ConfigureAwait(false);
-		return new(database.Id, songId, json, leftSide, rightSide);
+		return new(database.Id, songId, json, leftSide, rightSide, singleChart: database.SchemaVersion == ChordDatabase.CurrentSchemaVersion);
 	}
 
 	public static async Task<string> ResolveAsync(
@@ -95,10 +95,18 @@ public static class SongVersionComparisonService
 				renamed.Add(file);
 			}
 
-			file.IsArchived = false;
+			file.IsArchived = database.SchemaVersion == ChordDatabase.CurrentSchemaVersion && deleted is null && file != (priorDefault ?? kept);
 			file.RecoveryVersion = null;
 			file.SavedVersion = null;
 			file.Revision = Next(file.Revision, deviceId, now);
+		}
+
+		if (database.SchemaVersion == ChordDatabase.CurrentSchemaVersion && kept != priorDefault && (deleted is not null || priorDefault is null))
+		{
+			SongVersionSide side = kept == left ? comparison.Left : comparison.Right;
+			SongFileAnalysis? analysis = kept.MediaKind == MediaKind.Text
+				? SongFileAnalyzer.Analyze(Encoding.UTF8.GetBytes(side.Text!), kept.RelativePath) : null;
+			UpdateActiveChart(database, kept, analysis, deviceId, now);
 		}
 
 		ordered.Remove(kept);
@@ -218,17 +226,22 @@ public static class SongVersionComparisonService
 		return await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
 	}
 
-	#endregion
-
-	#region Private Methods
-
-	private static async Task<string> ReadTextAsync(IBookStore store, BookLocation location, SongFile file, CancellationToken cancellationToken)
+	internal static void UpdateActiveChart(ChordDatabase database, SongFile kept, SongFileAnalysis? analysis, Guid deviceId, DateTimeOffset now)
 	{
-		await using Stream source = await store.OpenManagedAssetAsync(location, file.Id, cancellationToken).ConfigureAwait(false);
-		return await ReadTextAsync(source, file.TextEncoding, file.ContentHash, cancellationToken).ConfigureAwait(false);
+		Song song = database.Songs.Single(item => item.Id == kept.SongId);
+		if (analysis is not null)
+		{
+			_ = SourceMetadataReconciliation.Apply(song, analysis);
+		}
+		else
+		{
+			song.SourceMetadata.Clear();
+		}
+
+		song.Revision = Next(song.Revision, deviceId, now);
 	}
 
-	private static string GetRetainedPath(
+	internal static string GetRetainedPath(
 		SongFile file, RecoveryVersionProvenance recovery, List<SongFile> sheets, SongFile? deleted)
 	{
 		string name = PortableManagedFileName.GetDisplayName(file.RelativePath[RecoveryVersionProvenance.FileNamePrefix.Length..], file.Id)
@@ -242,6 +255,16 @@ public static class SongVersionComparisonService
 		string path = PortableManagedFileName.Create(stem, file.Id, Path.GetExtension(name));
 		return PortableManagedFileName.ChooseAvailable(
 			path, file.Id, candidate => occupied.Contains(PortableManagedFileName.GetDisplayName(candidate, file.Id)));
+	}
+
+	#endregion
+
+	#region Private Methods
+
+	private static async Task<string> ReadTextAsync(IBookStore store, BookLocation location, SongFile file, CancellationToken cancellationToken)
+	{
+		await using Stream source = await store.OpenManagedAssetAsync(location, file.Id, cancellationToken).ConfigureAwait(false);
+		return await ReadTextAsync(source, file.TextEncoding, file.ContentHash, cancellationToken).ConfigureAwait(false);
 	}
 
 	private static RevisionStamp Next(RevisionStamp prior, Guid deviceId, DateTimeOffset now)

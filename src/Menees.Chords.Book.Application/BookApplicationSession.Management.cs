@@ -111,6 +111,40 @@ public sealed partial class BookApplicationSession
 		}
 	}
 
+	/// <summary>Suggests a distinct name across active and archived setlists.</summary>
+	public string GetDuplicateSetlistName(Guid setlistId)
+	{
+		ChordDatabase database = this.Database ?? throw new InvalidOperationException("No book is open.");
+		string prefix = "Copy of " + database.Setlists.Single(item => item.Id == setlistId).Name;
+		HashSet<string> names = new(database.Setlists.Select(item => item.Name), StringComparer.OrdinalIgnoreCase);
+		string name = prefix;
+		for (int number = 2; names.Contains(name); number++)
+		{
+			name = $"{prefix} ({number})";
+		}
+
+		return name;
+	}
+
+	/// <summary>Creates an independent active setlist with new occurrence identities and the same songs.</summary>
+	public async Task<Guid> DuplicateSetlistAsync(
+		Guid setlistId, string name, Guid deviceId, CancellationToken cancellationToken = default)
+	{
+		ArgumentException.ThrowIfNullOrWhiteSpace(name);
+		Guid id = Guid.Empty;
+		await this.MutateMetadataAsync(
+			(database, now) =>
+			{
+				Setlist source = database.Setlists.Single(item => item.Id == setlistId);
+				Setlist copy = SetlistEdit.Duplicate(source, name, deviceId, now);
+				database.Setlists.Add(copy);
+				id = copy.Id;
+			},
+			deviceId,
+			cancellationToken).ConfigureAwait(false);
+		return id;
+	}
+
 	public SetlistEdit GetSetlistEdit(Guid setlistId)
 	{
 		ChordDatabase database = this.Database ?? throw new InvalidOperationException("No book is open.");
@@ -538,8 +572,9 @@ public sealed partial class BookApplicationSession
 		ChordDatabase database = this.Database ?? throw new InvalidOperationException("No book is open.");
 		Song song = database.Songs.Single(item => item.Id == songId);
 		SongFile? file = fileId is Guid selectedId
-			? database.SongFiles.Single(item => item.Id == selectedId && item.SongId == songId && !item.IsArchived)
-			: this.GetOrderedSongFiles(songId).FirstOrDefault(item => !item.IsArchived);
+			? database.SongFiles.SingleOrDefault(item => item.Id == selectedId && item.SongId == songId && !item.IsArchived && item.RecoveryVersion is null)
+				?? throw new InvalidOperationException("This version is read-only. Open Manage Sheets to view or compare it.")
+			: this.GetOrderedSongFiles(songId).FirstOrDefault(item => !item.IsArchived && item.RecoveryVersion is null);
 		string? text = null;
 		string? hash = null;
 		if (file is { MediaKind: MediaKind.Text, RecoveryVersion: null } && file.SourceFormat != SourceFormat.OpenSongXml)

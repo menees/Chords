@@ -11,7 +11,7 @@
 			<local:FluentIconButton x:Name="cancel" Icon="Stop" Description="Cancel Operation" Clicked="HandleCancel" IsVisible="False" />
 		</local:ScreenHeader>
 		<VerticalStackLayout Grid.Row="1" Spacing="8">
-			<Label Text="Review before importing. Related songs default to Skip. Add a sheet to preserve both versions and the existing song's metadata and default sheet." />
+			<Label Text="Review before importing. Related songs default to Skip. Choose Import as Separate Song to keep another arrangement." />
 			<Label x:Name="summary" />
 			<Picker x:Name="filter" Title="Show" SelectedIndexChanged="HandleFilterChanged" SemanticProperties.Description="Files to show in import review" />
 		</VerticalStackLayout>

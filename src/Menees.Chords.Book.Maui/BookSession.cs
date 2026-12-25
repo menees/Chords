@@ -42,27 +42,14 @@ public sealed partial class BookSession : IDisposable
 		this.application = application;
 		this.DeviceId = deviceId ?? GetOrCreateDeviceId();
 		this.deviceSettings = LoadDeviceSettings(this.DeviceSettingsKey);
-		this.Instruments = new(application);
+		this.EnabledNotations = this.LoadEnabledNotations();
 		this.Input = new(application);
 		this.SettingsTransfer = new(application);
 	}
 
-	public InstrumentSettingsService Instruments { get; }
-
 	public PerformanceInputService Input { get; }
 
 	public SettingsTransferService SettingsTransfer { get; }
-
-	public Guid? ActiveInstrumentId
-	{
-		get
-		{
-			string? saved = Preferences.Default.Get<string?>("ChordBook.Instrument." + this.Database?.Id.ToString("D"), null);
-			return Guid.TryParse(saved, out Guid id) && this.Database!.InstrumentProfiles.Any(profile => profile.Id == id) ? id : null;
-		}
-
-		set => Preferences.Default.Set("ChordBook.Instrument." + this.Database?.Id.ToString("D"), value?.ToString("D") ?? string.Empty);
-	}
 
 	public ChordDatabase? Database => this.application.Database;
 
@@ -175,6 +162,7 @@ public sealed partial class BookSession : IDisposable
 			{
 				Directory.CreateDirectory(directory);
 				await this.application.ReplaceFromBackupAsync(review, expectedRevision, safetyBackup, this.DeviceId, cancellationToken).ConfigureAwait(false);
+				await this.UpgradeRestoredBookAsync(CancellationToken.None).ConfigureAwait(false);
 			},
 			cancellationToken).ConfigureAwait(false);
 		this.RememberCurrentBook();
@@ -285,19 +273,21 @@ public sealed partial class BookSession : IDisposable
 		CancellationToken cancellationToken = default)
 	{
 		DeviceSettingsOverride? deviceOverride = this.deviceSettings;
+		IReadOnlySet<string> enabledNotations = this.EnabledNotations;
 		BookSongPresentation presentation = await Task.Run(
 			() => this.application.GetPresentationAsync(
 				songId,
 				setlistId,
 				entryId,
-				this.ActiveInstrumentId,
+				null,
 				notationOverride,
 				transposeOffset,
 				instrumentOverride,
 				sheetOverride,
 				deviceOverride,
 				this.GetDeviceDisplayOverride(songId),
-				cancellationToken),
+				cancellationToken,
+				enabledNotations),
 			cancellationToken).ConfigureAwait(false);
 		string? pdfPath = null;
 		if (presentation.MediaKind == MediaKind.Pdf && presentation.SongFileId is Guid fileId)
@@ -537,6 +527,16 @@ public sealed partial class BookSession : IDisposable
 		}
 	}
 
+	private async Task UpgradeRestoredBookAsync(CancellationToken cancellationToken)
+	{
+		var (activeStore, activeLocation) = this.GetActiveBook();
+		if (this.Database!.SchemaVersion == ChordDatabase.LegacySchemaVersion
+			&& await BookChartMigration.UpgradeAsync(activeStore, activeLocation, this.DeviceId, cancellationToken).ConfigureAwait(false))
+		{
+			await this.application.ReloadAsync(CancellationToken.None).ConfigureAwait(false);
+		}
+	}
+
 	private async Task SwitchAsync(
 		FileSystemBookStore nextStore,
 		BookLocation nextLocation,
@@ -549,10 +549,10 @@ public sealed partial class BookSession : IDisposable
 		this.location = nextLocation;
 		try
 		{
+			await BookChartMigration.UpgradeAsync(nextStore, nextLocation, this.DeviceId, cancellationToken).ConfigureAwait(false);
 			BookMetadataRefreshResult metadataRefresh = await BookMetadataRefresh.RefreshAsync(
 				nextStore, nextLocation, this.DeviceId, cancellationToken).ConfigureAwait(false);
 			await this.application.ActivateAsync(nextStore, nextLocation, cancellationToken).ConfigureAwait(false);
-			await this.Instruments.EnsureDefaultsAsync(this.DeviceId, cancellationToken).ConfigureAwait(false);
 			this.DirectoryPath = nextStore.GetDirectory(nextLocation);
 			this.LastMetadataRefresh = metadataRefresh;
 			Preferences.Default.Set(CurrentBookPreference, this.DirectoryPath);

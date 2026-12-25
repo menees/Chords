@@ -31,7 +31,7 @@ public partial class MainPage : ContentPage
 	private readonly WindowsCatalogTextMeasure catalogTextMeasure = new();
 	private readonly Queue<string> pendingFiles = [];
 	private readonly HashSet<string> pendingFilePaths = new(StringComparer.OrdinalIgnoreCase);
-	private readonly Dictionary<(Guid Song, Guid? Instrument), int> quickTransposeOffsets = [];
+	private readonly Dictionary<(Guid Song, Guid? Setlist), int> quickTransposeOffsets = [];
 
 	private readonly IDispatcherTimer historyTimer;
 	private readonly IDispatcherTimer metronomeTimer;
@@ -74,12 +74,13 @@ public partial class MainPage : ContentPage
 	private Guid? performanceSetlistId;
 	private IReadOnlyList<Guid> performanceEntryIds = [];
 	private bool performanceLocked;
-	private Guid? instrumentOverride;
 	private Guid? quickTransposeBookId;
-	private (Guid Song, Guid? Instrument)? quickTransposeTarget;
-	private bool restoringQuickTranspose;
-	private Guid? instrumentSongId;
-	private Guid? instrumentEntryId;
+	private (Guid Song, Guid? Setlist)? quickTransposeTarget;
+	private bool restoringQuickDisplay;
+	private IReadOnlySet<string>? quickEnabledNotations;
+	private string? quickBookDefaultNotation;
+	private Guid? performanceSongId;
+	private Guid? performanceEntryId;
 	private bool confirmingPerformanceExit;
 	private bool? previousKeepScreenOn;
 	private bool windowActive = true;
@@ -95,28 +96,12 @@ public partial class MainPage : ContentPage
 		this.songSelection = new(this.SongList, this.SelectFromModifiedTap);
 		WindowsSearchClear.Configure(this.SongSearch);
 		WindowsSearchClear.Configure(this.SetlistSearch);
-		string[] songActions = ["Manage Sheets", "Display Settings", "Instrument Settings"];
-		this.PerformanceSongButton.MenuItems = (FluentMenuItem[])[.. songActions
-			.Select(action => new FluentMenuItem(action, async () =>
-			{
-				if (this.currentSongIndex >= 0 && this.currentSongIndex < this.performanceSongs.Count)
-				{
-					await this.ManageSongAsync(this.performanceSongs[this.currentSongIndex].Id, action).ConfigureAwait(true);
-				}
-			}))];
-		this.QuickInstrument.SettingsRequested += async (_, _) =>
-		{
-			if (this.currentSongIndex >= 0 && this.currentSongIndex < this.performanceSongs.Count)
-			{
-				await this.ManageSongAsync(this.performanceSongs[this.currentSongIndex].Id, "Instrument Settings").ConfigureAwait(true);
-			}
-		};
+		this.SetlistPreset.ItemsSource = new[] { "Use Song Settings", "Bass", "Piano" };
 		this.OpenBookButton.RecentBookSelected += async (_, book) => await this.OpenRecentBookAsync(book).ConfigureAwait(true);
 		this.documentViewer = new WindowsDocumentViewer(this.SongViewer);
 		this.PerformanceHeader.ActionSizeChanged += (_, _) => this.UpdatePerformanceToolbar();
-		this.QuickNotation.ItemsSource = new[] { "Default", "Letter", "Nashville", "Roman" };
-		this.QuickNotation.SelectedIndex = 0;
 		this.session = session;
+		this.RefreshQuickNotation();
 		this.songColumns = SongColumnSettings.Load(session.DeviceId);
 		this.NavigatedTo += (_, _) => _ = this.ProcessPendingFilesAsync();
 		this.picker = picker;
@@ -149,7 +134,8 @@ public partial class MainPage : ContentPage
 					this.performanceSongs[this.currentSongIndex],
 					this.performanceSongs,
 					this.currentSongIndex,
-					this.performanceContextName)
+					this.performanceContextName,
+					displayOnly: true)
 					.ConfigureAwait(true);
 			}
 		};
@@ -1099,6 +1085,7 @@ public partial class MainPage : ContentPage
 
 	private void ExitPerformanceMode()
 	{
+		bool returningToRecent = this.PerformanceSurface.IsVisible && this.ManagementTabs.SelectedIndex == RecentTabIndex;
 		this.pausedMetronomeSettings = null;
 		this.CloseMetronomePanel();
 		this.SetPerformanceLocked(false);
@@ -1119,7 +1106,6 @@ public partial class MainPage : ContentPage
 		this.UpdatePerformanceToolbar();
 		this.PerformanceSurface.IsVisible = false;
 		this.metronomeTimer.Stop();
-		this.ManagementSurface.IsVisible = true;
 		this.SongList.UpdateSelectedItems([]);
 		this.SetlistEntries.SelectedItem = null;
 		if (this.ManagementTabs.SelectedIndex == RecentTabIndex && this.session.Database is not null)
@@ -1127,11 +1113,14 @@ public partial class MainPage : ContentPage
 			this.ApplyFilterCore(this.SongSearch.Text, preserveScroll: true);
 		}
 
-		this.songListPosition.Restore(this.SongList);
+		this.ManagementSurface.IsVisible = true;
 		this.UpdateBackButton();
 		CollectionView browser = this.SetlistSurface.IsVisible
 			? (this.SetlistDetail.IsVisible ? this.SetlistEntries : this.SetlistList) : this.SongList;
-		WindowsBackNavigation.FocusAfterBack(browser);
+		this.songListPosition.Restore(
+			this.SongList,
+			scrollToTop: returningToRecent && this.CurrentViewSort?.Field is null,
+			completed: () => WindowsBackNavigation.FocusAfterBack(browser));
 	}
 
 	private void FocusSongViewer()
@@ -1198,6 +1187,14 @@ public partial class MainPage : ContentPage
 			entries = this.session.GetSetlistEntries(setlist.Id, this.editingSetlist, this.setlistEdit);
 			this.SetlistDetailName.Text = this.setlistEdit?.Value.Name ?? setlist.Name;
 			this.SetlistDetailMetadata.Text = this.setlistEdit is SetlistEdit draft ? $"{draft.Value.Entries.Count:N0} songs" : setlist.MetadataText;
+			PerformancePreset preset = this.setlistEdit?.Value.PerformancePreset
+				?? this.session.Database!.Setlists.Single(list => list.Id == setlist.Id).PerformancePreset;
+			this.SetlistPreset.SelectedIndex = (int)preset;
+			if (preset != PerformancePreset.Song)
+			{
+				this.SetlistDetailMetadata.Text += " · " + preset;
+			}
+
 			bool archived = this.setlistEdit?.Value.IsArchived ?? setlist.IsArchived;
 			this.ArchiveSetlistButton.SetIcon(archived ? "ArchiveArrowBack" : "Archive", archived ? "Restore" : "Archive");
 		}
@@ -1432,23 +1429,9 @@ public partial class MainPage : ContentPage
 #pragma warning restore CA1031
 	}
 
-	private async void HandleQuickInstrumentChanged(object? sender, EventArgs e)
-	{
-		if (!this.performanceLocked && this.currentSongIndex >= 0 && this.currentSongIndex < this.performanceSongs.Count)
-		{
-			this.instrumentOverride = this.QuickInstrument.SelectedId;
-			await this.ShowSongAsync(
-				this.performanceSongs[this.currentSongIndex],
-				this.performanceSongs,
-				this.currentSongIndex,
-				this.performanceContextName,
-				displayOnly: true).ConfigureAwait(true);
-		}
-	}
-
 	private async void HandleQuickDisplayChanged(object? sender, EventArgs e)
 	{
-		if (!this.restoringQuickTranspose && this.PerformanceSurface.IsVisible && this.showingHtmlChart && !this.performanceLocked
+		if (!this.restoringQuickDisplay && this.PerformanceSurface.IsVisible && this.showingHtmlChart && !this.performanceLocked
 			&& this.currentSongIndex >= 0 && this.currentSongIndex < this.performanceSongs.Count)
 		{
 			if (ReferenceEquals(sender, this.QuickTranspose) && this.quickTransposeTarget is { } target)
@@ -1473,7 +1456,32 @@ public partial class MainPage : ContentPage
 		}
 	}
 
-	private int GetQuickTransposeOffset((Guid Song, Guid? Instrument) target)
+	private string? RefreshQuickNotation()
+	{
+		string? bookDefault = this.session.Database?.BookSettings.DefaultDisplayProfile.NotationSystem;
+		IReadOnlySet<string> enabled = this.session.EnabledNotations;
+		if (!ReferenceEquals(enabled, this.quickEnabledNotations) || bookDefault != this.quickBookDefaultNotation)
+		{
+			this.restoringQuickDisplay = true;
+			try
+			{
+				string[] choices = ["Default", .. this.session.GetAvailableNotations()];
+				string? selected = this.QuickNotation.SelectedItem as string;
+				this.QuickNotation.ItemsSource = choices;
+				this.QuickNotation.SelectedIndex = Math.Max(0, Array.IndexOf(choices, selected));
+				this.quickEnabledNotations = enabled;
+				this.quickBookDefaultNotation = bookDefault;
+			}
+			finally
+			{
+				this.restoringQuickDisplay = false;
+			}
+		}
+
+		return this.QuickNotation.SelectedIndex > 0 ? (string)this.QuickNotation.SelectedItem : null;
+	}
+
+	private int GetQuickTransposeOffset((Guid Song, Guid? Setlist) target)
 	{
 		Guid bookId = this.session.Database!.Id;
 		if (this.quickTransposeBookId != bookId)
@@ -1485,10 +1493,10 @@ public partial class MainPage : ContentPage
 		return this.quickTransposeOffsets.GetValueOrDefault(target);
 	}
 
-	private void UpdateQuickTranspose((Guid Song, Guid? Instrument) target, string? baseKey, int offset)
+	private void UpdateQuickTranspose((Guid Song, Guid? Setlist) target, string? baseKey, int offset)
 	{
 		this.quickTransposeTarget = target;
-		this.restoringQuickTranspose = true;
+		this.restoringQuickDisplay = true;
 		try
 		{
 			this.QuickTranspose.OriginalKey = baseKey;
@@ -1496,7 +1504,7 @@ public partial class MainPage : ContentPage
 		}
 		finally
 		{
-			this.restoringQuickTranspose = false;
+			this.restoringQuickDisplay = false;
 		}
 	}
 
@@ -1531,28 +1539,15 @@ public partial class MainPage : ContentPage
 
 			this.UpdatePerformanceSongContext(song.Id, entryId);
 
-			Guid? entryInstrument = this.performanceSetlistId is Guid setlist && entryId is Guid entry
-				? this.session.GetSetlistEntrySettings(setlist, entry).InstrumentProfileId : null;
-			var assigned = this.session.Instruments.GetAssignedProfiles(song.Id, entryInstrument);
-			if (this.instrumentOverride.HasValue && !assigned.Any(profile => profile.Id == this.instrumentOverride))
-			{
-				this.instrumentOverride = null;
-			}
-
-			Guid? effectiveInstrument = this.instrumentOverride ?? entryInstrument
-				?? this.session.Instruments.ResolveInstrument(song.Id, this.session.ActiveInstrumentId);
-			var transposeTarget = (song.Id, effectiveInstrument);
+			var transposeTarget = (song.Id, this.performanceSetlistId);
 			int transposeOffset = this.GetQuickTransposeOffset(transposeTarget);
-			this.QuickInstrument.Update(assigned, this.session.Instruments.GetProfiles().FirstOrDefault(profile => profile.Id == effectiveInstrument));
-			this.QuickInstrument.IsEnabled = !this.performanceLocked;
 			SongBrowserProfile.Mark("presentation requested");
 			SongPresentation presentation = await this.session.GetPresentationAsync(
 				song.Id,
 				setlistId: this.performanceSetlistId,
 				entryId: entryId,
-				notationOverride: this.QuickNotation.SelectedIndex > 0 ? (string)this.QuickNotation.SelectedItem : null,
+				notationOverride: this.RefreshQuickNotation(),
 				transposeOffset: transposeOffset,
-				instrumentOverride: this.instrumentOverride,
 				sheetOverride: this.openedSheetId).ConfigureAwait(true);
 			SongBrowserProfile.Mark("presentation returned");
 			if (generation == this.viewerGeneration)
@@ -1560,6 +1555,7 @@ public partial class MainPage : ContentPage
 				this.viewerReady = false;
 				this.performanceSongs = context;
 				this.currentSongIndex = index;
+				this.UpdatePerformanceSongMenu(song);
 				this.performanceContextName = contextName;
 				this.PerformanceTitle.Text = presentation.Title;
 				this.UpdateQuickTranspose(transposeTarget, presentation.OriginalKey, transposeOffset);
@@ -1595,20 +1591,16 @@ public partial class MainPage : ContentPage
 						if (!displayOnly)
 						{
 							this.session.RecordSongAccess(song.Id);
-						}
-
-						try
-						{
-							if (!displayOnly)
+							try
 							{
 								await this.performanceStore.RecordAsync(
 									this.session.Database!.Id, this.performanceSetlistId, context, index, entryId, contextName)
 									.ConfigureAwait(true);
 							}
-						}
-						catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-						{
-							this.Status.Text = "Showing the sheet. The last performance could not be saved on this device.";
+							catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+							{
+								this.Status.Text = "Showing the sheet. The last performance could not be saved on this device.";
+							}
 						}
 
 						if (!displayOnly && generation == this.viewerGeneration && this.metronome.IsRunning)

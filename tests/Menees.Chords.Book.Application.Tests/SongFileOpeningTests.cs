@@ -195,7 +195,7 @@ public sealed class SongFileOpeningTests
 
 		public async Task InitializeAsync(CancellationToken token)
 		{
-			this.Book = await this.Store.CreateBookAsync("File open", this.Device, token);
+			this.Book = await this.Store.CreateLegacyBookAsync("File open", this.Device, token);
 			await this.App.ActivateAsync(this.Store, this.Book, token);
 			this.Song = await this.App.CreateSongAsync("Original", ["Synthetic Artist"], [], Original, this.Device, token);
 		}

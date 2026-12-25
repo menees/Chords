@@ -24,7 +24,7 @@ public sealed class SetlistEntrySettingsTests
 		var token = this.TestContext.CancellationToken;
 		Guid device = Guid.NewGuid();
 		InMemoryBookStore store = new();
-		BookLocation location = await store.CreateBookAsync("Entries", device, token);
+		BookLocation location = await store.CreateLegacyBookAsync("Entries", device, token);
 		BookApplicationSession session = new();
 		await session.ActivateAsync(store, location, token);
 		Guid song = await session.CreateSongAsync("Song", [], [], "{key: C}\r\n[C]Words", device, token);

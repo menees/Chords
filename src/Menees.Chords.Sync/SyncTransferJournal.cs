@@ -47,6 +47,9 @@ internal sealed class SyncTransferJournal
 			document.CloudJson = document.CloudCatalogHash is null ? null
 				: document.CloudCatalogHash == document.LocalCatalogHash ? document.LocalJson
 				: await this.ReadCatalogAsync(document, document.CloudCatalogHash, cancellationToken).ConfigureAwait(false);
+			document.CloudTargetJson = document.CloudTargetCatalogHash is null ? null
+				: document.CloudTargetCatalogHash == document.CloudCatalogHash ? document.CloudJson
+				: await this.ReadCatalogAsync(document, document.CloudTargetCatalogHash, cancellationToken).ConfigureAwait(false);
 			this.Validate(document);
 		}
 
@@ -60,6 +63,9 @@ internal sealed class SyncTransferJournal
 		document.TargetCatalogHash = await this.SaveCatalogAsync(document, document.TargetJson, cancellationToken).ConfigureAwait(false);
 		document.CloudCatalogHash = document.CloudJson is null ? null
 			: await this.SaveCatalogAsync(document, document.CloudJson, cancellationToken).ConfigureAwait(false);
+		document.CloudTargetCatalogHash = document.CloudTargetJson is null ? null
+			: document.CloudTargetJson == document.CloudJson ? document.CloudCatalogHash
+			: await this.SaveCatalogAsync(document, document.CloudTargetJson, cancellationToken).ConfigureAwait(false);
 		await ReplicaJsonFile.WriteAsync(this.planPath, document, cancellationToken).ConfigureAwait(false);
 	}
 
@@ -160,7 +166,8 @@ internal sealed class SyncTransferJournal
 	private void RequireIdentity(SyncTransferDocument document)
 	{
 		CloudReplicaKey key = this.lease.Key;
-		if (document.SchemaVersion != 2 || document.Id == Guid.Empty || document.Target is null
+		if (document.SchemaVersion is not (SyncTransferDocument.SharedTargetSchema or SyncTransferDocument.SplitTargetSchema)
+			|| document.Id == Guid.Empty || document.Target is null
 			|| !key.Equals(new CloudReplicaKey(document.BookId, document.DeviceId, document.Target))
 			|| !Enum.IsDefined(document.Direction) || document.Assets is null || document.Conflicts is null
 			|| document.LocalJson is null || document.TargetJson is null || document.RecoveryCount < 0
@@ -176,7 +183,21 @@ internal sealed class SyncTransferJournal
 		CloudReplicaKey key = this.lease.Key;
 		ChordDatabase local = document.GetLocalDatabase();
 		ChordDatabase target = document.GetTargetDatabase();
+		if ((document.SchemaVersion == SyncTransferDocument.SplitTargetSchema) != (document.CloudTargetJson is not null)
+			|| (document.CloudTargetJson is not null && (document.Direction != SyncDirection.TwoWay || document.CloudCatalog is null)))
+		{
+			throw new InvalidDataException("The confirmed transfer has an invalid separate cloud catalog.");
+		}
+
 		Dictionary<Guid, SongFile> files = target.SongFiles.ToDictionary(file => file.Id);
+		ChordDatabase cloudTarget = document.GetCloudTargetDatabase();
+		if (cloudTarget.Id != target.Id || (!ReferenceEquals(cloudTarget, target)
+			&& (cloudTarget.SongFiles.Count != files.Count || cloudTarget.SongFiles.Any(file => !files.TryGetValue(file.Id, out SongFile? localFile)
+				|| localFile.RelativePath != file.RelativePath || localFile.ContentHash != file.ContentHash))))
+		{
+			throw new InvalidDataException("The confirmed device and cloud catalog targets must reference the same sheets.");
+		}
+
 		HashSet<Guid> assetIds = [];
 		ChordDatabase? cloud = document.GetCloudDatabase();
 		if ((document.CloudCatalog is null) != (document.CloudJson is null)

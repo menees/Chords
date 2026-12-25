@@ -33,7 +33,7 @@ public sealed partial class ImportReviewPage : ContentPage
 		this.paths = paths;
 		this.InitializeComponent();
 		this.filter.ItemsSource = new[] { "Possible conflicts", "New songs", "Exact duplicates", "All files", "Could not process" };
-		this.action.ItemsSource = new[] { "Skip", "Import as Separate Song", "Add as Sheet to Existing Song" };
+		this.action.ItemsSource = new[] { "Skip", "Import as Separate Song" };
 		this.Loaded += async (_, _) =>
 		{
 			if (!this.loaded)
@@ -160,9 +160,7 @@ public sealed partial class ImportReviewPage : ContentPage
 		{
 			row.SelectedCandidateSheetId = this.candidate.SelectedIndex >= 0 ? item.Candidates[this.candidate.SelectedIndex].SheetId : null;
 			BookImportAction choice = (BookImportAction)this.action.SelectedIndex;
-			Guid? target = choice == BookImportAction.AddSheet && this.candidate.SelectedIndex >= 0
-				? item.Candidates[this.candidate.SelectedIndex].SongId : null;
-			row.Decision = new(item.Id, choice, target);
+			row.Decision = new(item.Id, choice);
 			this.UpdateSummary();
 			this.UpdateControls();
 		}
@@ -171,7 +169,6 @@ public sealed partial class ImportReviewPage : ContentPage
 	private void UpdateSummary()
 	{
 		this.status.Text = $"Will create {this.rows.Count(row => row.Decision.Action == BookImportAction.ImportNewSong):N0} songs, "
-			+ $"add {this.rows.Count(row => row.Decision.Action == BookImportAction.AddSheet):N0} sheets, "
 			+ $"skip {this.rows.Count(row => row.Item is not null && row.Decision.Action == BookImportAction.Skip):N0} files; "
 			+ $"{this.review?.Failures.Count ?? 0:N0} could not process. Nothing changes until Apply.";
 	}
@@ -208,12 +205,8 @@ public sealed partial class ImportReviewPage : ContentPage
 				BookImportDecision[] choices = [.. this.rows.Where(row => row.Item is not null).Select(row => row.Decision)];
 				IReadOnlyList<BookImportResult> added = await this.session.ApplyImportAsync(snapshot, choices, token).ConfigureAwait(true);
 				this.ImportedFiles = added;
-				HashSet<Guid> created = [.. this.rows.Where(row => row.Decision.Action == BookImportAction.ImportNewSong).Select(row => row.Item!.Id)];
-				int newSongs = added.Select(item => item.SongId).Where(created.Contains).Distinct().Count();
-				int existingSongs = added.Select(item => item.SongId).Distinct().Count() - newSongs;
-				result = $"Imported {added.Count:N0} sheets into {newSongs:N0} new songs and {existingSongs:N0} existing songs; "
-					+ $"skipped {snapshot.Items.Count - added.Count:N0} files; {snapshot.Failures.Count:N0} could not process. "
-					+ "Source bytes and existing song metadata retained.";
+				result = $"Imported {added.Count:N0} songs; skipped {snapshot.Items.Count - added.Count:N0} files; "
+					+ $"{snapshot.Failures.Count:N0} could not process.";
 			}).ConfigureAwait(true);
 			if (result is not null)
 			{
@@ -274,9 +267,8 @@ public sealed partial class ImportReviewPage : ContentPage
 		bool idle = this.operation is null;
 		this.files.IsEnabled = this.filter.IsEnabled = this.selection.IsEnabled = idle;
 		this.apply.IsEnabled = idle && this.review is not null
-			&& this.review.Items.Count > 0
-			&& this.rows.All(row => row.Decision.Action != BookImportAction.AddSheet || row.Decision.TargetSongId is not null);
-		this.compare.IsEnabled = idle && this.files.SelectedItem is ImportReviewRow { Item: BookImportItem item } row && this.candidate.SelectedIndex >= 0
+			&& this.review.Items.Count > 0;
+		this.compare.IsEnabled = idle && this.files.SelectedItem is ImportReviewRow { Item: BookImportItem item } && this.candidate.SelectedIndex >= 0
 			&& item.Candidates[this.candidate.SelectedIndex].CanCompare;
 		this.comparisonHint.IsVisible = idle && this.files.SelectedItem is ImportReviewRow { Item: not null } && !this.compare.IsEnabled;
 		this.comparisonHint.Text = this.files.SelectedItem is ImportReviewRow { Item.Candidates.Count: 0 }

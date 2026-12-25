@@ -66,6 +66,9 @@ public static class BookSyncChangeReport
 		Setlists(completed ? "Downloaded setlists" : "Setlists to download", changes.DownloadedSetlists);
 		Instruments(completed ? "Uploaded instrument settings" : "Instrument settings to upload", changes.UploadedInstruments);
 		Instruments(completed ? "Downloaded instrument settings" : "Instrument settings to download", changes.DownloadedInstruments);
+		Instruments(
+			completed ? "Consolidated identical instrument assignments" : "Identical instrument assignments to consolidate",
+			changes.ConsolidatedAssignments);
 		if (changes.RemovedLocalSetlists.Count > 0)
 		{
 			Setlists(completed ? "Setlists removed from this device" : "Setlists to remove from this device", changes.RemovedLocalSetlists);

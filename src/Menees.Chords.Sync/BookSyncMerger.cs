@@ -14,6 +14,7 @@ public sealed class BookSyncMerger
 {
 	#region Private Data
 
+	private const string KeptAssignmentEdit = "kept this device’s edited assignment after a deletion on the other replica.";
 	private static readonly TimeSpan ClockSkewTolerance = TimeSpan.FromMinutes(2);
 	private static readonly TimeSpan FutureTolerance = TimeSpan.FromMinutes(5);
 	private readonly BookMergeBase baseline;
@@ -24,6 +25,8 @@ public sealed class BookSyncMerger
 	private readonly List<SyncRecoverySource> recoveries = [];
 	private readonly Dictionary<string, Tombstone> tombstones = new(StringComparer.Ordinal);
 	private readonly List<SongFile> recoveryFiles = [];
+	private List<(object Entity, string Reason)>? blockers;
+	private HashSet<Guid>? deferredAssignments;
 
 	#endregion
 
@@ -56,6 +59,13 @@ public sealed class BookSyncMerger
 		if (local.Id != cloud.Id || (baseline is not null && baseline.BookId != local.Id))
 		{
 			throw new SyncMergeException("The local book, cloud book and merge base must have the same book identity.");
+		}
+
+		if (local.SchemaVersion != cloud.SchemaVersion
+			&& (direction == SyncDirection.TwoWay
+				|| (direction == SyncDirection.UpdateCloud ? local.SchemaVersion : cloud.SchemaVersion) != ChordDatabase.CurrentSchemaVersion))
+		{
+			throw new SyncMergeException("The books use different chart formats. Choose the direction that copies the converted book.");
 		}
 
 		BookSyncMerger merger = new(baseline ?? new() { BookId = local.Id }, direction, deviceId, now);
@@ -95,6 +105,38 @@ public sealed class BookSyncMerger
 	private static IReadOnlyList<SongFile> WithoutRetired(List<SongFile> files, Dictionary<Guid, SongFile> retired)
 		=> retired.Count == 0 ? files : files.Where(file => !retired.ContainsKey(file.Id)).ToArray();
 
+	private static ChordDatabase WithDeferredAssignments(ChordDatabase merged, ChordDatabase source, HashSet<Guid> deferred) => new()
+	{
+		SchemaVersion = merged.SchemaVersion,
+		Id = merged.Id,
+		Name = merged.Name,
+		Revision = merged.Revision,
+		BookSettings = merged.BookSettings,
+		Songs = merged.Songs,
+		SongFiles = merged.SongFiles,
+		Setlists = merged.Setlists,
+		InstrumentProfiles = merged.InstrumentProfiles,
+		CustomTabs = merged.CustomTabs,
+		SongInstrumentSettings = [.. merged.SongInstrumentSettings.Concat(source.SongInstrumentSettings
+			.Where(item => deferred.Contains(item.Id)).Select(SyncEntityFingerprint.Clone)).OrderBy(item => item.Id)],
+		Tombstones = [.. merged.Tombstones.Concat(source.Tombstones
+			.Where(item => item.EntityType == nameof(SongInstrumentSetting) && deferred.Contains(item.EntityId))
+			.Select(SyncEntityFingerprint.Clone)).OrderBy(item => item.EntityType, StringComparer.Ordinal).ThenBy(item => item.EntityId)],
+	};
+
+	private static void ValidateTarget(ChordDatabase merged, ChordDatabase local, ChordDatabase cloud)
+	{
+		IReadOnlyList<ValidationProblem> problems = DatabaseValidation.Validate(merged);
+		if (problems.Count > 0)
+		{
+			SyncFailureDetails details = new(merged, local, cloud);
+			throw new SyncMergeException("The books could not be combined safely. See the report for the affected items.")
+			{
+				Details = [.. problems.Select(problem => details.Explain(merged, problem))],
+			};
+		}
+	}
+
 	private BookMergeResult MergeCore(ChordDatabase local, ChordDatabase cloud)
 	{
 		foreach (Tombstone deletion in local.Tombstones.Concat(cloud.Tombstones))
@@ -124,6 +166,7 @@ public sealed class BookSyncMerger
 
 		ChordDatabase merged = new()
 		{
+			SchemaVersion = Math.Max(local.SchemaVersion, cloud.SchemaVersion),
 			Id = local.Id,
 			Name = this.Select(
 				Key<BookName>(local.Id),
@@ -136,7 +179,7 @@ public sealed class BookSyncMerger
 				WithoutRetired(local.SongFiles, retired), WithoutRetired(cloud.SongFiles, retired), value => value.Id, value => value.Revision),
 			Setlists = this.MergeEntities(local.Setlists, cloud.Setlists, value => value.Id, value => value.Revision),
 			InstrumentProfiles = this.MergeEntities(local.InstrumentProfiles, cloud.InstrumentProfiles, value => value.Id, value => value.Revision),
-			SongInstrumentSettings = this.MergeEntities(local.SongInstrumentSettings, cloud.SongInstrumentSettings, value => value.Id, value => value.Revision),
+			SongInstrumentSettings = this.MergeInstrumentAssignments(local, cloud),
 			CustomTabs = this.MergeEntities(local.CustomTabs, cloud.CustomTabs, value => value.Id, value => value.Revision),
 			Tombstones = [.. this.tombstones.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Value)],
 			Revision = new()
@@ -146,6 +189,15 @@ public sealed class BookSyncMerger
 				ModifiedUtc = this.now,
 			},
 		};
+		if (this.blockers is { } blockers)
+		{
+			SyncFailureDetails details = new(merged, local, cloud);
+			throw new SyncMergeException("Sync stopped while comparing the books. See the report for the affected items.")
+			{
+				Details = [.. blockers.Select(item => $"{details.Describe(item.Entity)} — {item.Reason}").Distinct(StringComparer.Ordinal)],
+			};
+		}
+
 		HashSet<Guid> fileIds = [.. merged.SongFiles.Select(file => file.Id)];
 		foreach (SongFile recovery in this.recoveryFiles)
 		{
@@ -156,17 +208,204 @@ public sealed class BookSyncMerger
 		}
 
 		LegacyPreviousSaves.Retire(merged, retired, this.deviceId, this.now);
-		IReadOnlyList<ValidationProblem> problems = DatabaseValidation.Validate(merged);
-		if (problems.Count > 0)
+		ChordDatabase? cloudTarget = null;
+		if (this.deferredAssignments is { } deferred)
 		{
-			throw new SyncMergeException("Concurrent changes leave unresolved song, sheet, instrument or setlist references. "
-				+ "Neither replica was changed. Resolve the related deletion or reference before syncing. " + problems[0].Message);
+			merged.Tombstones.RemoveAll(item => item.EntityType == nameof(SongInstrumentSetting) && deferred.Contains(item.EntityId));
+			cloudTarget = WithDeferredAssignments(merged, cloud, deferred);
+			merged = WithDeferredAssignments(merged, local, deferred);
+			ValidateTarget(cloudTarget, local, cloud);
 		}
 
-		return new(merged, this.conflicts, this.recoveries);
+		ValidateTarget(merged, local, cloud);
+		return new(merged, this.conflicts, this.recoveries) { CloudTarget = cloudTarget };
 	}
 
-	private List<T> MergeEntities<T>(IReadOnlyList<T> local, IReadOnlyList<T> cloud, Func<T, Guid> id, Func<T, RevisionStamp> stamp)
+	private List<SongInstrumentSetting> MergeInstrumentAssignments(ChordDatabase localBook, ChordDatabase cloudBook)
+	{
+		List<SongInstrumentSetting> local = localBook.SongInstrumentSettings, cloud = cloudBook.SongInstrumentSettings;
+		HashSet<Guid>? consolidatedIds = null;
+		List<SongInstrumentSetting> consolidated = [];
+		if (this.direction == SyncDirection.TwoWay && local.Count > 0 && cloud.Count > 0)
+		{
+			var cloudAssignments = cloud.ToDictionary(setting => (setting.SongId, setting.InstrumentProfileId));
+			HashSet<Guid>? localIds = null, cloudIds = null;
+			foreach (SongInstrumentSetting left in local)
+			{
+				if (cloudAssignments.TryGetValue((left.SongId, left.InstrumentProfileId), out SongInstrumentSetting? right) && right.Id != left.Id)
+				{
+					localIds ??= [.. local.Select(setting => setting.Id)];
+					cloudIds ??= [.. cloud.Select(setting => setting.Id)];
+
+					// An ID used for a different pair still needs ordinary identity and reference checks.
+					if (!localIds.Contains(right.Id) && !cloudIds.Contains(left.Id)
+						&& this.ConsolidateAssignment(left, right) is SongInstrumentSetting winner)
+					{
+						consolidated.Add(SyncEntityFingerprint.Clone(winner));
+						(consolidatedIds ??= []).Add(left.Id);
+						consolidatedIds.Add(right.Id);
+					}
+				}
+			}
+		}
+
+		if (this.direction == SyncDirection.TwoWay && this.tombstones.Count > 0)
+		{
+			consolidatedIds = this.ResolveAssignmentDeletions(localBook, cloudBook, consolidated, consolidatedIds);
+		}
+
+		List<SongInstrumentSetting> merged = this.MergeEntities(local, cloud, setting => setting.Id, setting => setting.Revision, consolidatedIds);
+		if (consolidated.Count > 0)
+		{
+			merged.AddRange(consolidated);
+			merged.Sort((left, right) => left.Id.CompareTo(right.Id));
+		}
+
+		return merged;
+	}
+
+	private SongInstrumentSetting? ConsolidateAssignment(SongInstrumentSetting local, SongInstrumentSetting cloud)
+	{
+		string localKey = Key<SongInstrumentSetting>(local.Id), cloudKey = Key<SongInstrumentSetting>(cloud.Id);
+		bool localRetired = this.tombstones.ContainsKey(localKey), cloudRetired = this.tombstones.ContainsKey(cloudKey);
+		bool sameOptions = BookSyncChanges.AssignmentOptionsEqual(local, cloud);
+		SongInstrumentSetting? winner = null;
+		if (!localRetired && !cloudRetired)
+		{
+			bool keepLocal = !sameOptions || local.Id.CompareTo(cloud.Id) < 0;
+			winner = keepLocal ? local : cloud;
+			SongInstrumentSetting loser = keepLocal ? cloud : local;
+			this.tombstones.Add(keepLocal ? cloudKey : localKey, new()
+			{
+				EntityType = nameof(SongInstrumentSetting),
+				EntityId = loser.Id,
+				Revision = new() { Revision = checked(loser.Revision.Revision + 1), ModifiedUtc = this.now, DeviceId = this.deviceId },
+			});
+			if (!sameOptions)
+			{
+				this.conflicts.Add(new(localKey, SyncConflictUnit.WholeEntity, SyncSide.Local, SyncSide.Cloud));
+			}
+		}
+		else if (localRetired != cloudRetired)
+		{
+			// Keep the active identity when a returning replica still uses the retired ID.
+			SongInstrumentSetting retired = localRetired ? local : cloud;
+			SongInstrumentSetting active = localRetired ? cloud : local;
+			if (sameOptions)
+			{
+				winner = active;
+			}
+			else if (this.baseline.Entities.TryGetValue(localRetired ? localKey : cloudKey, out string? prior))
+			{
+				winner = active;
+				if (SyncEntityFingerprint.Create(retired) != prior)
+				{
+					if (localRetired)
+					{
+						winner = this.KeepAssignmentEdit(local, active.Id, Math.Max(local.Revision.Revision, active.Revision.Revision));
+					}
+
+					this.ReportAssignmentDeletion(winner.Id, localRetired ? KeptAssignmentEdit : "kept this device’s replacement assignment.");
+				}
+			}
+		}
+
+		return winner;
+	}
+
+	private HashSet<Guid>? ResolveAssignmentDeletions(
+		ChordDatabase local, ChordDatabase cloud, List<SongInstrumentSetting> resolved, HashSet<Guid>? handled)
+	{
+		HashSet<Guid> localDeletions = [.. local.Tombstones.Where(item => item.EntityType == nameof(SongInstrumentSetting)).Select(item => item.EntityId)];
+		HashSet<Guid> cloudDeletions = [.. cloud.Tombstones.Where(item => item.EntityType == nameof(SongInstrumentSetting)).Select(item => item.EntityId)];
+		HashSet<Guid>? occupied = null;
+
+		void ResolveEdits(ChordDatabase edited, ChordDatabase other, HashSet<Guid> deletedHere, HashSet<Guid> deletedThere, bool keepEdit)
+		{
+			var otherPairs = other.SongInstrumentSettings.Select(setting => (setting.SongId, setting.InstrumentProfileId)).ToHashSet();
+			var otherIds = other.SongInstrumentSettings.Select(setting => setting.Id).ToHashSet();
+			foreach (SongInstrumentSetting setting in edited.SongInstrumentSettings)
+			{
+				string key = Key<SongInstrumentSetting>(setting.Id);
+				if (deletedThere.Contains(setting.Id) && !deletedHere.Contains(setting.Id) && handled?.Contains(setting.Id) != true
+					&& !otherIds.Contains(setting.Id) && !otherPairs.Contains((setting.SongId, setting.InstrumentProfileId)))
+				{
+					if (!this.baseline.Entities.TryGetValue(key, out string? prior))
+					{
+						(handled ??= []).Add(setting.Id);
+						(this.deferredAssignments ??= []).Add(setting.Id);
+						this.conflicts.Add(new(key, SyncConflictUnit.WholeEntity, SyncSide.Neither, SyncSide.Neither)
+						{
+							Resolution = "skipped this assignment. One copy has it and the other removed it, with no prior sync record for the assignment.",
+						});
+						continue;
+					}
+
+					if (SyncEntityFingerprint.Create(setting) == prior)
+					{
+						continue;
+					}
+
+					(handled ??= []).Add(setting.Id);
+					Guid reportedId = setting.Id;
+					if (keepEdit)
+					{
+						occupied ??= local.SongInstrumentSettings.Concat(cloud.SongInstrumentSettings).Select(item => item.Id).ToHashSet();
+						reportedId = this.GetReplacementAssignmentId(setting.Id, occupied);
+						resolved.Add(this.KeepAssignmentEdit(setting, reportedId, setting.Revision.Revision));
+					}
+
+					this.ReportAssignmentDeletion(reportedId, keepEdit ? KeptAssignmentEdit : "kept this device’s removal of the assignment.");
+				}
+			}
+		}
+
+		if (cloudDeletions.Count > 0)
+		{
+			ResolveEdits(local, cloud, localDeletions, cloudDeletions, keepEdit: true);
+		}
+
+		if (localDeletions.Count > 0)
+		{
+			ResolveEdits(cloud, local, cloudDeletions, localDeletions, keepEdit: false);
+		}
+
+		return handled;
+	}
+
+	private Guid GetReplacementAssignmentId(Guid retiredId, HashSet<Guid> occupied)
+	{
+		// A new current identity keeps the original deletion effective on older replicas.
+		const int GuidByteCount = 16;
+		int attempt = 0;
+		Guid id;
+		do
+		{
+			string key = FormattableString.Invariant($"instrument-assignment:{retiredId:D}:{attempt++}");
+			byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(key));
+			id = new(hash.AsSpan(0, GuidByteCount));
+		}
+		while (this.tombstones.ContainsKey(Key<SongInstrumentSetting>(id)) || !occupied.Add(id));
+
+		return id;
+	}
+
+	private SongInstrumentSetting KeepAssignmentEdit(SongInstrumentSetting edited, Guid currentId, long revision)
+	{
+		SongInstrumentSetting result = SyncEntityFingerprint.Clone(edited);
+		result.Id = currentId;
+		result.Revision = new() { Revision = checked(revision + 1), ModifiedUtc = this.now, DeviceId = this.deviceId };
+		return result;
+	}
+
+	private void ReportAssignmentDeletion(Guid settingId, string resolution)
+		=> this.conflicts.Add(new(Key<SongInstrumentSetting>(settingId), SyncConflictUnit.WholeEntity, SyncSide.Local, SyncSide.Cloud)
+		{
+			Resolution = resolution,
+		});
+
+	private List<T> MergeEntities<T>(
+		IReadOnlyList<T> local, IReadOnlyList<T> cloud, Func<T, Guid> id, Func<T, RevisionStamp> stamp, HashSet<Guid>? consolidatedIds = null)
 		where T : class
 	{
 		Dictionary<Guid, T> left = local.ToDictionary(id);
@@ -174,6 +413,11 @@ public sealed class BookSyncMerger
 		List<T> result = [];
 		foreach (Guid identity in left.Keys.Union(right.Keys).Order())
 		{
+			if (consolidatedIds?.Contains(identity) == true)
+			{
+				continue;
+			}
+
 			string key = Key<T>(identity);
 			left.TryGetValue(identity, out T? localValue);
 			right.TryGetValue(identity, out T? cloudValue);
@@ -183,7 +427,7 @@ public sealed class BookSyncMerger
 				{
 					if (!this.baseline.Entities.TryGetValue(key, out string? prior) || SyncEntityFingerprint.Create(value) != prior)
 					{
-						throw new SyncMergeException($"{key} was deleted on one replica and edited on the other. Resolve the deletion before syncing.");
+						(this.blockers ??= []).Add((value, "Deleted on one replica and edited on the other. Resolve the deletion before syncing."));
 					}
 				}
 			}
@@ -201,21 +445,20 @@ public sealed class BookSyncMerger
 			}
 			else
 			{
-				if (this.baseline.Entities.ContainsKey(key))
-				{
-					throw new SyncMergeException($"{key} disappeared without a deletion record. Reconcile the book before syncing.");
-				}
-
-				// A single merged database cannot safely represent additions excluded by a directional run.
+				T value = localValue ?? cloudValue!;
 				bool keep = this.direction == SyncDirection.TwoWay
 					|| (this.direction == SyncDirection.UpdateCloud ? localValue is not null : cloudValue is not null);
-				if (keep)
+				if (this.baseline.Entities.ContainsKey(key))
 				{
-					result.Add(SyncEntityFingerprint.Clone(localValue ?? cloudValue!));
+					(this.blockers ??= []).Add((value, "Missing from one replica without a deletion record. Reconcile the book before syncing."));
+				}
+				else if (keep)
+				{
+					result.Add(SyncEntityFingerprint.Clone(value));
 				}
 				else
 				{
-					throw new SyncMergeException("A directional sync would discard a newly added entity. Use Two-Way to retain both books' additions first.");
+					(this.blockers ??= []).Add((value, "This sync direction would discard this addition. Use Two-Way to keep both books’ additions."));
 				}
 			}
 		}
@@ -232,7 +475,9 @@ public sealed class BookSyncMerger
 		{
 			SyncDirection.UpdateThisDevice => SyncSide.Cloud,
 			SyncDirection.UpdateCloud => SyncSide.Local,
-			_ => left == right || !cloudChanged ? SyncSide.Local : !localChanged ? SyncSide.Cloud : this.Choose(stamp(local), stamp(cloud), left, right),
+			_ => left == right || !cloudChanged ? SyncSide.Local
+				: !localChanged ? SyncSide.Cloud
+				: local is SongInstrumentSetting ? SyncSide.Local : this.Choose(stamp(local), stamp(cloud), left, right),
 		};
 		if (left != right && ((localChanged && cloudChanged) || this.direction != SyncDirection.TwoWay))
 		{

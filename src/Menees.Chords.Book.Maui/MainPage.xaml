@@ -139,7 +139,7 @@
 					</Grid>
 				</Grid>
 
-				<Grid x:Name="SetlistDetail" IsVisible="False" RowDefinitions="Auto,Auto,*">
+				<Grid x:Name="SetlistDetail" IsVisible="False" RowDefinitions="Auto,Auto,Auto,*">
 					<Grid x:Name="SetlistEditorToolbar" Padding="8,4" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
 						<local:FluentIconButton x:Name="SetlistEditorBackButton" Icon="ArrowLeft" Description="Back" IsVisible="False" Clicked="HandleBackClicked" />
 						<VerticalStackLayout Grid.Column="1" VerticalOptions="Center" Spacing="0">
@@ -148,6 +148,7 @@
 						</VerticalStackLayout>
 						<HorizontalStackLayout Grid.Column="2" Spacing="8">
 							<local:FluentIconButton x:Name="EditSetlistButton" Icon="EditLineHorizontal3" Description="Edit" Clicked="HandleEditSetlistClicked" />
+							<local:FluentIconButton x:Name="DuplicateSetlistButton" Icon="Copy" Description="Duplicate Setlist…" Clicked="HandleDuplicateSetlistClicked" />
 							<local:FluentIconButton x:Name="AddSetlistSongsButton" Icon="Add" Description="Add Songs…" IsVisible="False" Clicked="HandleAddSetlistSongsClicked" />
 							<local:FluentIconButton x:Name="SortSetlistButton" Icon="TextSortAscending" Description="Sort by Name" IsVisible="False" Clicked="HandleSortSetlistClicked" />
 							<local:FluentIconButton x:Name="RenameSetlistButton" Icon="Rename" Description="Rename…" IsVisible="False" Clicked="HandleRenameSetlistClicked" />
@@ -156,7 +157,11 @@
 							<local:FluentIconButton x:Name="SelectSetlistSongsButton" Icon="MultiselectLtr" Description="Select Songs" Clicked="HandleSelectSetlistSongsClicked" />
 						</HorizontalStackLayout>
 					</Grid>
-					<Grid x:Name="SetlistEntryHeader" IsVisible="False" Grid.Row="1" Margin="8,0" Padding="8,0" ColumnDefinitions="64,*,Auto"
+					<HorizontalStackLayout x:Name="SetlistPresetRow" Grid.Row="1" Spacing="8" Margin="8,0,8,8" IsVisible="False">
+						<Label Text="Performance Preset" VerticalOptions="Center" />
+						<Picker x:Name="SetlistPreset" SelectedIndexChanged="HandlePresetChanged" SemanticProperties.Description="Performance Preset" />
+					</HorizontalStackLayout>
+					<Grid x:Name="SetlistEntryHeader" IsVisible="False" Grid.Row="2" Margin="8,0" Padding="8,0" ColumnDefinitions="64,*,Auto"
 						ColumnSpacing="5" BackgroundColor="{DynamicResource AppSurface}">
 						<local:CatalogCell Text="#" FontAttributes="Bold" HorizontalTextAlignment="Center" VerticalOptions="Center" />
 						<local:CatalogGrid x:Name="EntrySongHeader" Grid.Column="1" IsHeader="True" IsSongGrid="True" CompactOnNarrow="True" SizeChanged="HandleCatalogHeaderSizeChanged">
@@ -166,7 +171,7 @@
 					</Grid>
 					<CollectionView
 						x:Name="SetlistEntries"
-						Grid.Row="2"
+						Grid.Row="3"
 						Margin="8,0"
 						SelectionMode="Single"
 						ReorderCompleted="HandleSetlistReorderCompleted" SelectionChanged="HandleSetlistEntrySelected">
@@ -188,7 +193,7 @@
 										<local:FluentIconButton Icon="ArrowUp" Description="Move Up" IsEnabled="{Binding CanMoveUp}" CommandParameter="{Binding .}" Clicked="HandleMoveSetlistEntryUpClicked" />
 										<local:FluentIconButton Icon="ArrowDown" Description="Move Down" IsEnabled="{Binding CanMoveDown}" CommandParameter="{Binding .}" Clicked="HandleMoveSetlistEntryDownClicked" />
 										<local:FluentIconButton Icon="Subtract" Description="Remove" CommandParameter="{Binding .}" Clicked="HandleRemoveSetlistEntryClicked" />
-										<local:FluentIconButton Icon="Settings" Description="Settings…" CommandParameter="{Binding .}" Clicked="HandleEntrySettingsClicked" />
+										<local:FluentIconButton Icon="Settings" Description="Entry Preset…" CommandParameter="{Binding .}" Clicked="HandleEntrySettingsClicked" />
 									</HorizontalStackLayout>
 								</Grid>
 							</DataTemplate>
@@ -231,8 +236,6 @@
 				<local:FluentIconButton Margin="3,0" FlexLayout.Shrink="0" x:Name="PerformanceAddButton" Icon="LayerDiagonalAdd" Description="Add to Setlist" Clicked="HandleAddToSetlistClicked" />
 				<local:FluentIconButton Margin="3,0" FlexLayout.Shrink="0" x:Name="NextSongButton" Icon="Next" Description="Next" Clicked="HandleNextSongClicked" />
                 <local:FluentIconSplitButton Margin="3,0" FlexLayout.Shrink="0" x:Name="PerformanceSongButton" Icon="EditLineHorizontal3" Description="Edit Song" Clicked="HandleEditCurrentSongClicked" />
-				<local:InstrumentSelector x:Name="QuickInstrument" Margin="3,0" FlexLayout.Shrink="0" IsVisible="False"
-					Changed="HandleQuickInstrumentChanged" />
 				<HorizontalStackLayout Spacing="8" FlexLayout.Shrink="0">
 					<local:FluentIconButton x:Name="PerformanceMetronomeButton" Icon="Metronome" Description="Metronome" Clicked="HandleMetronomeClicked" />
 					<Grid x:Name="PerformanceBeatControl" IsVisible="False" VerticalOptions="Center">
@@ -243,7 +246,7 @@
 				</HorizontalStackLayout>
 				<HorizontalStackLayout x:Name="QuickDisplayControls" FlexLayout.Shrink="0" Spacing="4" Margin="6,0" IsVisible="False">
 					<local:TransposePicker x:Name="QuickTranspose" Changed="HandleQuickDisplayChanged" />
-					<Picker ToolTipProperties.Text="Notation" x:Name="QuickNotation" WidthRequest="125" SelectedIndexChanged="HandleQuickDisplayChanged" />
+					<Picker ToolTipProperties.Text="Notation" x:Name="QuickNotation" WidthRequest="190" SelectedIndexChanged="HandleQuickDisplayChanged" />
 				</HorizontalStackLayout>
 				<local:FluentIconButton Margin="3,0" FlexLayout.Shrink="0" x:Name="PerformanceLockButton" Icon="LockClosed" Description="Lock" Clicked="HandlePerformanceLockClicked" />
 			</local:ScreenHeader>

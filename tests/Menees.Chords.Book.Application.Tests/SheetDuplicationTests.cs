@@ -258,7 +258,7 @@ public sealed class SheetDuplicationTests
 	private async Task InitializeAsync(CancellationToken token)
 	{
 		this.store = new(this.root);
-		this.location = await this.store.CreateBookAsync("Duplicate fixture", this.device, token);
+		this.location = await this.store.CreateLegacyBookAsync("Duplicate fixture", this.device, token);
 		this.authored = [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes("First\r\n[C]Café\n")];
 		using MemoryStream source = new(this.authored);
 		BookImportResult result = await BookImportService.ImportAsync(this.store, this.location, "Song.cho", source, this.device, token);

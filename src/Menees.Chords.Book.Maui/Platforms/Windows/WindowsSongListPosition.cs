@@ -16,13 +16,11 @@ internal sealed class WindowsSongListPosition
 {
 	#region Private Data
 
-	private const int MaximumAttempts = 6;
+	private const int MaximumAttempts = 60;
+	private const int StableSamples = 3;
 	private const double OffsetTolerance = 0.5;
 	private (Guid? SongId, double Y, double Offset)? position;
-	private int generation;
-	private FrameworkElement? pendingElement;
-	private EventHandler<object>? layoutUpdated;
-	private RoutedEventHandler? loaded;
+	private DispatcherQueueTimer? restoreTimer;
 
 	#endregion
 
@@ -43,71 +41,75 @@ internal sealed class WindowsSongListPosition
 
 	public void Cancel(bool forgetPosition = true)
 	{
-		this.generation++;
-		if (this.pendingElement is FrameworkElement element)
-		{
-			element.LayoutUpdated -= this.layoutUpdated;
-			element.Loaded -= this.loaded;
-		}
-
-		this.pendingElement = null;
-		this.layoutUpdated = null;
-		this.loaded = null;
+		this.restoreTimer?.Stop();
+		this.restoreTimer = null;
 		if (forgetPosition)
 		{
 			this.position = null;
 		}
 	}
 
-	public void Restore(MauiCollectionView view)
+	public void Restore(MauiCollectionView view, bool scrollToTop = false, Action? completed = null)
 	{
-		if (this.position is { } saved && view.Handler?.PlatformView is FrameworkElement root)
+		(Guid? SongId, double Y, double Offset)? targetPosition = scrollToTop ? (null, 0, 0) : this.position;
+		this.Cancel();
+		if (targetPosition is { } saved && view.Handler?.PlatformView is FrameworkElement root)
 		{
-			this.Cancel(forgetPosition: false);
-			int version = this.generation;
+			this.position = saved;
 			(SongRow? item, SongGroup? group) = FindSong(view, saved.SongId);
+			DispatcherQueueTimer timer = root.DispatcherQueue.CreateTimer();
+			timer.Interval = TimeSpan.FromMilliseconds(16);
+			this.restoreTimer = timer;
 			int attempts = 0;
-			bool queued = false;
-			void Queue()
+			int stable = 0;
+			timer.Tick += (_, _) =>
 			{
-				if (!queued && version == this.generation && IsVisible(view))
+				if (this.restoreTimer == timer)
 				{
-					queued = true;
-					if (!root.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+					bool done = ++attempts >= MaximumAttempts;
+
+					// WinUI can report the old offset while the returning list is still measuring its new rows.
+					if (IsVisible(view) && root is { IsLoaded: true, ActualWidth: > 0, ActualHeight: > 0 }
+						&& FindScrollViewer(root) is ScrollViewer { ViewportHeight: > 0 } scroll
+						&& (scroll.ExtentHeight > 0 || saved.Offset == 0))
 					{
-						queued = false;
-						if (version == this.generation && IsVisible(view) && FindScrollViewer(root) is ScrollViewer scroll
-							&& root.ActualWidth > 0 && root.ActualHeight > 0 && scroll.ViewportHeight > 0
-											&& (scroll.ExtentHeight > 0 || view.ItemsSource is System.Collections.ICollection { Count: 0 }))
+						(SongRow? row, double y) = item is null ? default : GetVisibleRow(root, scroll, item.Id);
+						if (row is null && item is not null)
 						{
-							(ListViewItem? container, double y) = FindRow(root, scroll, saved.SongId);
-							double target = Math.Clamp(container is null ? saved.Offset : scroll.VerticalOffset + y - saved.Y, 0, scroll.ScrollableHeight);
-							if (((container is not null || item is null) && Math.Abs(scroll.VerticalOffset - target) <= OffsetTolerance)
-								|| attempts++ >= MaximumAttempts)
+							stable = 0;
+							view.ScrollTo(item, group, ScrollToPosition.Start, animate: false);
+						}
+						else
+						{
+							double target = Math.Clamp(row is null ? saved.Offset : scroll.VerticalOffset + y - saved.Y, 0, scroll.ScrollableHeight);
+							if (Math.Abs(scroll.VerticalOffset - target) > OffsetTolerance)
 							{
-								this.Cancel();
-							}
-							else if (container is null && item is not null)
-							{
-								view.ScrollTo(item, group, ScrollToPosition.Start, animate: false);
-							}
-							else
-							{
+								stable = 0;
 								_ = scroll.ChangeView(null, target, null, disableAnimation: true);
 							}
+							else if (++stable >= StableSamples)
+							{
+								done = true;
+							}
 						}
-					}))
+					}
+					else
+					{
+						stable = 0;
+					}
+
+					if (done)
 					{
 						this.Cancel();
+						completed?.Invoke();
 					}
 				}
-			}
-
-			this.pendingElement = root;
-			this.layoutUpdated = (_, _) => Queue();
-			this.loaded = (_, _) => Queue();
-			root.LayoutUpdated += this.layoutUpdated;
-			root.Loaded += this.loaded;
+			};
+			timer.Start();
+		}
+		else
+		{
+			completed?.Invoke();
 		}
 	}
 
@@ -139,29 +141,27 @@ internal sealed class WindowsSongListPosition
 		return (song, group);
 	}
 
-	private static (SongRow? Row, double Y) GetVisibleRow(FrameworkElement root, ScrollViewer scroll)
+	private static (SongRow? Row, double Y) GetVisibleRow(FrameworkElement root, ScrollViewer scroll, Guid? songId = null)
 	{
 		SongRow? result = null;
 		double y = 0;
 		foreach (ListViewItem container in Rows(root))
 		{
-			double top = container.TransformToVisual(scroll).TransformPoint(new(0, 0)).Y;
-			if (container.Content is Microsoft.Maui.Controls.Platform.ItemTemplateContext { Item: SongRow row }
-				&& top + container.ActualHeight > 0 && top < scroll.ViewportHeight && (result is null || top < y))
+			// WinUI keeps recycled rows in the visual tree at an off-screen position during layout.
+			if (container is { IsLoaded: true, ActualHeight: > 0 }
+				&& container.Content is Microsoft.Maui.Controls.Platform.ItemTemplateContext { Item: SongRow row }
+				&& (songId is null || row.Id == songId))
 			{
-				result = row;
-				y = top;
+				double top = container.TransformToVisual(scroll).TransformPoint(new(0, 0)).Y;
+				if (top + container.ActualHeight > 0 && top < scroll.ViewportHeight && (result is null || top < y))
+				{
+					result = row;
+					y = top;
+				}
 			}
 		}
 
 		return (result, y);
-	}
-
-	private static (ListViewItem? Row, double Y) FindRow(FrameworkElement root, ScrollViewer scroll, Guid? id)
-	{
-		ListViewItem? container = Rows(root).FirstOrDefault(row =>
-			row.Content is Microsoft.Maui.Controls.Platform.ItemTemplateContext { Item: SongRow song } && song.Id == id);
-		return (container, container?.TransformToVisual(scroll).TransformPoint(new(0, 0)).Y ?? 0);
 	}
 
 	private static IEnumerable<ListViewItem> Rows(DependencyObject parent)

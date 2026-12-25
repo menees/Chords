@@ -41,7 +41,6 @@ public partial class MainPage
 		this.PerformanceLockButton.SetIcon(locked ? "LockOpen" : "LockClosed", locked ? "Unlock" : "Lock");
 		this.QuickNotation.IsEnabled = !locked && this.showingHtmlChart;
 		this.QuickTranspose.IsEnabled = this.QuickNotation.IsEnabled;
-		this.QuickInstrument.IsEnabled = !locked;
 		this.PerformanceSongButton.IsEnabled = !locked;
 		this.PerformanceAddButton.IsEnabled = !locked;
 		this.PerformanceMetronomeButton.IsEnabled = !locked;
@@ -93,40 +92,28 @@ public partial class MainPage
 		}
 	}
 
+	private void HandlePresetChanged(object? sender, EventArgs e)
+	{
+		if (this.setlistEdit is SetlistEdit draft && this.SetlistPreset.SelectedIndex >= 0)
+		{
+			draft.Value.PerformancePreset = (PerformancePreset)this.SetlistPreset.SelectedIndex;
+		}
+	}
+
 	private async void HandleEntrySettingsClicked(object? sender, EventArgs e)
 	{
-		if (sender is Button { CommandParameter: SetlistEntryRow row } && this.currentSetlist is SetlistRow list)
+		if (sender is Button { CommandParameter: SetlistEntryRow row } && this.setlistEdit is SetlistEdit draft)
 		{
 			await this.RunBookMutationAsync(async () =>
 			{
-				SetlistEntrySettings original = this.setlistEdit!.GetEntrySettings(row.EntryId);
-				InstrumentProfileInfo[] instruments = [.. this.session.Instruments.GetProfiles()];
-				string[] instrumentChoices = ["Use current instrument", .. instruments.Select(item => item.Name)];
-				string? selectedInstrument = await this.DisplayActionSheetAsync(
-					"Instrument for this entry", "Cancel", null, instrumentChoices).ConfigureAwait(true);
-				int instrumentIndex = Array.IndexOf(instrumentChoices, selectedInstrument);
-
-				if (instrumentIndex >= 0)
+				string[] choices = ["Follow Setlist", "Use Song Settings", "Bass", "Piano"];
+				string? selected = await this.DisplayActionSheetAsync(
+					"Performance Preset for " + row.Song.Title, "Cancel", null, choices).ConfigureAwait(true);
+				int index = Array.IndexOf(choices, selected);
+				if (index >= 0)
 				{
-					Guid? instrumentId = instrumentIndex <= 0 ? null : instruments[instrumentIndex - 1].Id;
-					SongFileCatalogItem[] files = [.. this.session.GetSongFiles(row.Song.Id).Where(file => !file.IsArchived && !file.IsRecoveryVersion)];
-					string[] choices = ["Default sheet", .. files.Select((file, index) => $"{index + 1}. {file.Name}")];
-					string? selected = await this.DisplayActionSheetAsync("Sheet for this setlist entry", "Cancel", null, choices).ConfigureAwait(true);
-					int position = Array.IndexOf(choices, selected);
-					if (position >= 0 && instrumentIndex >= 0)
-					{
-						string? text = await this.DisplayPromptAsync(
-							"Transpose This Setlist Entry",
-							"Semitones (-24 to +24); blank uses the default. Text sheets only.",
-							initialValue: original.TransposeSemitones?.ToString(CultureInfo.CurrentCulture) ?? string.Empty).ConfigureAwait(true);
-						if (text is not null)
-						{
-							int? transpose = string.IsNullOrWhiteSpace(text) ? null : int.Parse(text, CultureInfo.CurrentCulture);
-							this.setlistEdit!.SetEntrySettings(
-								this.session.Database!, row.EntryId, position == 0 ? null : files[position - 1].Id, transpose, instrumentId);
-							this.RefreshSelectedSetlist();
-						}
-					}
+					draft.SetEntryPreset(row.EntryId, index == 0 ? null : (PerformancePreset)(index - 1));
+					this.RefreshSelectedSetlist();
 				}
 			}).ConfigureAwait(true);
 		}
@@ -279,7 +266,7 @@ public partial class MainPage
 
 	private void UpdatePerformanceSongContext(Guid songId, Guid? entryId)
 	{
-		if (this.instrumentSongId != songId || this.instrumentEntryId != entryId)
+		if (this.performanceSongId != songId || this.performanceEntryId != entryId)
 		{
 			this.pausedMetronomeSettings = null;
 			if (this.togglingPerformanceMetronome && !this.metronome.IsRunning)
@@ -287,14 +274,14 @@ public partial class MainPage
 				this.metronome.Stop();
 			}
 
-			this.instrumentOverride = null;
-			this.instrumentSongId = songId;
-			this.instrumentEntryId = entryId;
+			this.performanceSongId = songId;
+			this.performanceEntryId = entryId;
 		}
 	}
 
 	private void HandleManagementTabChanged(object? sender, EventArgs e)
 	{
+		this.songListPosition.Cancel();
 		if (this.selectingSongs)
 		{
 			this.EndSongSelection();
@@ -480,12 +467,36 @@ public partial class MainPage
 			return Task.CompletedTask;
 		}).ConfigureAwait(true);
 
+	private async void HandleDuplicateSetlistClicked(object? sender, EventArgs e)
+	{
+		if (!this.editingSetlist && this.currentSetlist is SetlistRow source)
+		{
+			await this.RunBookMutationAsync(async () =>
+			{
+				string? name = await this.DisplayPromptAsync(
+					"Duplicate Setlist",
+					"Enter a name for the copy.",
+					accept: "Duplicate",
+					initialValue: this.session.GetDuplicateSetlistName(source.Id)).ConfigureAwait(true);
+				if (!string.IsNullOrWhiteSpace(name))
+				{
+					Guid id = await this.session.DuplicateSetlistAsync(source.Id, name).ConfigureAwait(true);
+					this.RefreshSetlists(id);
+					this.Status.Text = "Setlist duplicated.";
+				}
+			}).ConfigureAwait(true);
+		}
+	}
+
 	private void UpdateSetlistEditorControls()
 	{
 		bool editing = this.editingSetlist;
 		bool deleted = this.setlistEdit?.DeleteRequested == true;
 		this.EditSetlistButton.SetIcon(editing ? "Save" : "EditLineHorizontal3", editing ? "Save" : "Edit");
+		this.SetlistPresetRow.IsVisible = editing;
+		this.SetlistPreset.IsEnabled = !deleted;
 		this.AddSetlistSongsButton.IsVisible = editing;
+		this.DuplicateSetlistButton.IsVisible = !editing;
 		this.SelectSetlistSongsButton.IsVisible = !editing;
 		this.SelectSetlistSongsButton.IsEnabled = this.selectedSetlistEntries.Count > 0;
 		this.RenameSetlistButton.IsVisible = editing;
@@ -676,45 +687,56 @@ public partial class MainPage
 #pragma warning restore CA1031
 	}
 
+	private void UpdatePerformanceSongMenu(SongRow song)
+	{
+		string title = SongFilesPage.GetTitle(song.SheetCount);
+		IReadOnlyList<FluentMenuItem> items = this.PerformanceSongButton.MenuItems;
+		if (items.Count == 0 || items[^1].Text != title)
+		{
+			FluentMenuItem[] actions =
+			[
+				new("Performance Settings", () => this.ManageCurrentSong("Performance Settings")),
+				new("Display Settings", () => this.ManageCurrentSong("Display Settings")),
+				new(title, () => this.ManageCurrentSong(title)),
+			];
+			this.PerformanceSongButton.MenuItems = actions;
+		}
+	}
+
 	private async void HandleEditSelectedSongClicked(object? sender, EventArgs e)
 	{
 		SongRow[] selected = [.. this.visibleSongs.Where(song => song.IsSelected)];
 		if (selected.Length == 1)
 		{
-			await this.ManageSongAsync(selected[0].Id).ConfigureAwait(true);
+			await this.ManageSongAsync(selected[0]).ConfigureAwait(true);
 		}
 	}
 
-	private async void HandleEditCurrentSongClicked(object? sender, EventArgs e)
+	private void HandleEditCurrentSongClicked(object? sender, EventArgs e) => this.ManageCurrentSong("Edit Song");
+
+	private async void ManageCurrentSong(string action)
 	{
 		if (this.currentSongIndex >= 0 && this.currentSongIndex < this.performanceSongs.Count)
 		{
-			await this.ManageSongAsync(this.performanceSongs[this.currentSongIndex].Id, "Edit Song").ConfigureAwait(true);
+			await this.ManageSongAsync(this.performanceSongs[this.currentSongIndex], action).ConfigureAwait(true);
 		}
 	}
 
-	private async Task ManageSongAsync(Guid songId, string? requestedAction = null)
+	private async Task ManageSongAsync(SongRow song, string? requestedAction = null)
 		=> await this.RunBookMutationAsync(async () =>
 		{
+			Guid songId = song.Id;
 			this.songListPosition.Capture(this.SongList, onlyIfEmpty: this.PerformanceSurface.IsVisible);
 			string? action = requestedAction ?? await this.DisplayActionSheetAsync(
-				"Song", "Cancel", null, "Edit Song", "Manage Sheets", "Display Settings", "Instrument Settings")
+				"Song", "Cancel", null, "Edit Song", "Performance Settings", "Display Settings", SongFilesPage.GetTitle(song.SheetCount))
 				.ConfigureAwait(true);
 			bool saved = false;
 			bool refreshCatalog = true;
-			if (action == "Instrument Settings")
+			if (action == "Performance Settings")
 			{
-				SetlistEntrySettings? entry = this.performanceSetlistId is Guid listId && this.currentSongIndex >= 0
-					&& this.currentSongIndex < this.performanceEntryIds.Count
-					? this.session.GetSetlistEntrySettings(listId, this.performanceEntryIds[this.currentSongIndex]) : null;
-				SongInstrumentSettingsPage page = new(this.session, songId, entry, this.instrumentOverride);
+				SongPerformancePage page = new(this.session, songId);
 				await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
 				saved = await page.Completion.ConfigureAwait(true);
-				if (saved && entry is not null
-					&& this.session.GetSetlistEntrySettings(entry.SetlistId, entry.EntryId).InstrumentProfileId != entry.InstrumentProfileId)
-				{
-					this.instrumentOverride = null;
-				}
 			}
 			else if (action == "Display Settings")
 			{
@@ -726,12 +748,15 @@ public partial class MainPage
 			else if (action == "Edit Song")
 			{
 				this.metronome.Stop();
-				SongEditDocument document = await this.session.GetSongEditAsync(songId).ConfigureAwait(true);
+				SongEditDocument document = this.PerformanceSurface.IsVisible && this.openedSheetId is Guid opened
+					&& this.currentPositionKey?.SongId == songId
+					? await this.session.GetSongFileEditAsync(songId, opened).ConfigureAwait(true)
+					: await this.session.GetSongEditAsync(songId).ConfigureAwait(true);
 				SongEditorPage editor = new(document, this.session);
 				await ScreenNavigation.PushAsync(this, editor).ConfigureAwait(true);
 				saved = await editor.Completion.ConfigureAwait(true);
 			}
-			else if (action == "Manage Sheets")
+			else if (action is SongFilesPage.SingleSheetTitle or SongFilesPage.MultipleSheetsTitle)
 			{
 				SongFilesPage page = new(songId, this.session, this.picker);
 				await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
@@ -743,7 +768,7 @@ public partial class MainPage
 				bool performing = this.PerformanceSurface.IsVisible;
 				if (refreshCatalog)
 				{
-					this.RefreshCatalogAfterEdit("Song saved.", refreshSetlistOverview: action != "Instrument Settings");
+					this.RefreshCatalogAfterEdit("Song saved.");
 					if (performing)
 					{
 						Dictionary<Guid, SongRow> songs = this.allSongs.ToDictionary(song => song.Id);
@@ -762,12 +787,13 @@ public partial class MainPage
 				if (performing)
 				{
 					SongRow current = this.performanceSongs[this.currentSongIndex];
+					this.openedSheetId = null;
 					await this.ShowSongAsync(
 						current,
 						this.performanceSongs,
 						this.currentSongIndex,
 						this.performanceContextName,
-						displayOnly: action is "Display Settings" or "Instrument Settings").ConfigureAwait(true);
+						displayOnly: true).ConfigureAwait(true);
 				}
 			}
 			else if (!this.PerformanceSurface.IsVisible)

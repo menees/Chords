@@ -55,6 +55,7 @@ internal sealed class RepresentativeBookFixture
 	{
 		Guid deviceId = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
 		ChordDatabase database = ChordDatabase.Create("Representative 500", deviceId, Timestamp);
+		database.SchemaVersion = ChordDatabase.LegacySchemaVersion;
 		List<NativeBookAsset> assets = [];
 		long totalBytes = 0;
 		for (int index = 0; index < SongCount; index++)

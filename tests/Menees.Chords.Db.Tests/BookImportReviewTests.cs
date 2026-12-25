@@ -39,7 +39,7 @@ public sealed class BookImportReviewTests
 		var token = this.TestContext.CancellationToken;
 		Guid device = Guid.NewGuid();
 		InMemoryBookStore store = new();
-		BookLocation location = await store.CreateBookAsync("Review", device, token);
+		BookLocation location = await store.CreateLegacyBookAsync("Review", device, token);
 		string original = await this.WriteAsync("original.cho", "{title: Song}\r\n{artist: Artist}\r\n[C]Original");
 		await BookImportService.ImportFileAsync(store, location, original, device, token);
 		string oldPdf = await this.WriteAsync("Old.pdf", "%PDF-1.7\nsynthetic");
@@ -69,12 +69,13 @@ public sealed class BookImportReviewTests
 		var token = this.TestContext.CancellationToken;
 		Guid device = Guid.NewGuid();
 		using FileSystemBookStore store = new(Path.Combine(this.directory, "Books"));
-		BookLocation location = await store.CreateBookAsync("Review", device, token);
+		BookLocation location = await store.CreateLegacyBookAsync("Review", device, token);
 		string original = await this.WriteAsync("original.cho", "{title: Song}\r\n{artist: Artist}\r\n{key: C}\r\n[C]Original");
 		BookImportResult first = await BookImportService.ImportFileAsync(store, location, original, device, token);
 		string changed = Path.Combine(this.directory, "changed.cho");
 		byte[] incoming = [.. Encoding.Unicode.GetPreamble(), .. Encoding.Unicode.GetBytes("{title: Song}\r\n{artist: Artist}\r\n{key: D}\r\n[D]Changed\r\n")];
 		await File.WriteAllBytesAsync(changed, incoming, token);
+		string other = await this.WriteAsync("capo arrangement.cho", "{title: Song}\r\n{artist: Artist}\r\n[G]Other");
 		string before = await store.ReadDatabaseJsonAsync(location, token);
 		ChordDatabase database = DatabaseJson.Deserialize(before);
 		database.Songs.Single().Tags = ["Keep"];
@@ -83,14 +84,17 @@ public sealed class BookImportReviewTests
 		string asset = Path.Combine(store.GetDirectory(location), first.RelativePath);
 		DateTime oldWrite = File.GetLastWriteTimeUtc(asset);
 		using FileStream locked = new(asset, FileMode.Open, FileAccess.Read, FileShare.None);
-		using BookImportReview review = await BookImportService.ReviewFilesAsync(store, location, [changed], token);
+		using BookImportReview review = await BookImportService.ReviewFilesAsync(store, location, [changed, other], token);
 		await File.WriteAllTextAsync(changed, "Original path changed after review", token);
 		IReadOnlyList<BookImportResult> result = await BookImportService.ApplyReviewAsync(
-			store, location, review, [new(review.Items[0].Id, BookImportAction.AddSheet, first.SongId)], device, token);
-		result.Single().SongId.ShouldBe(first.SongId);
+			store, location, review, [.. review.Items.Select(item => new BookImportDecision(item.Id, BookImportAction.AddSheet, first.SongId))], device, token);
+		result.Count.ShouldBe(2);
+		result.ShouldAllBe(item => item.SongId == first.SongId);
+		result.Select(item => PortableManagedFileName.GetDisplayName(item.RelativePath, item.SongFileId))
+			.ShouldBe(["changed.cho", "capo arrangement.cho"]);
 		database = DatabaseJson.Deserialize(await store.ReadDatabaseJsonAsync(location, token));
 		database.Songs.Count.ShouldBe(1);
-		database.SongFiles.Count.ShouldBe(2);
+		database.SongFiles.Count.ShouldBe(3);
 		Song song = database.Songs.Single();
 		song.Tags.ShouldBe(["Keep"]);
 		SongMetadata.GetValues(song, "key").ShouldBe(["G"]);
@@ -110,7 +114,7 @@ public sealed class BookImportReviewTests
 		var token = this.TestContext.CancellationToken;
 		Guid device = Guid.NewGuid();
 		InMemoryBookStore store = new();
-		BookLocation location = await store.CreateBookAsync("Batch", device, token);
+		BookLocation location = await store.CreateLegacyBookAsync("Batch", device, token);
 		string first = await this.WriteAsync("first.cho", "{title: Song}\n{artist: Artist}\n[C]First");
 		string second = await this.WriteAsync("second.cho", "{title: Song}\n{artist: Artist}\n[D]Second");
 		using BookImportReview review = await BookImportService.ReviewFilesAsync(store, location, [first, second, first], token);
@@ -133,7 +137,7 @@ public sealed class BookImportReviewTests
 		var token = this.TestContext.CancellationToken;
 		Guid device = Guid.NewGuid();
 		InMemoryBookStore store = new();
-		BookLocation location = await store.CreateBookAsync("Review", device, token);
+		BookLocation location = await store.CreateLegacyBookAsync("Review", device, token);
 		string first = await this.WriteAsync("first.cho", "{title: Song}\n[C]First");
 		string second = await this.WriteAsync("second.cho", "{title: Song}\n[D]Second");
 		using BookImportReview review = await BookImportService.ReviewFilesAsync(store, location, [first, second], token);
@@ -290,7 +294,7 @@ public sealed class BookImportReviewTests
 		var token = this.TestContext.CancellationToken;
 		Guid device = Guid.NewGuid();
 		InMemoryBookStore store = new();
-		BookLocation location = await store.CreateBookAsync("Defaults", device, token);
+		BookLocation location = await store.CreateLegacyBookAsync("Defaults", device, token);
 		BookImportResult first = await BookImportService.CreateSongAsync(store, location, "Maybe", ["Artist"], [], "[C]Original", device, token);
 		string another = await this.WriteAsync("another.cho", "[D]Another sheet");
 		BookImportResult second = (await BookImportService.ImportSongFilesAsync(store, location, first.SongId, [another], device, token)).Single();

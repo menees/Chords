@@ -3,7 +3,8 @@ namespace Menees.Chords.Book.Application;
 /// <summary>A captured comparison; its resolution requires the same catalog and source bytes.</summary>
 public sealed class SongVersionComparison
 {
-	internal SongVersionComparison(Guid bookId, Guid songId, string expectedJson, SongVersionSide left, SongVersionSide right, bool canResolve = true)
+	internal SongVersionComparison(
+		Guid bookId, Guid songId, string expectedJson, SongVersionSide left, SongVersionSide right, bool canResolve = true, bool singleChart = false)
 	{
 		this.BookId = bookId;
 		this.SongId = songId;
@@ -11,6 +12,7 @@ public sealed class SongVersionComparison
 		this.Left = left;
 		this.Right = right;
 		this.CanResolve = canResolve;
+		this.SingleChart = singleChart;
 	}
 
 	public bool CanResolve { get; }
@@ -25,12 +27,14 @@ public sealed class SongVersionComparison
 
 	internal string ExpectedJson { get; }
 
+	private bool SingleChart { get; }
+
 	/// <summary>Places the recovered version before its current counterpart, or orders other sheets by edit time.</summary>
 	public SongVersionComparison WithChronologicalOrder()
 	{
 		bool swap = this.Right.WinningSheetId == this.Left.Id
 			|| (this.Left.WinningSheetId != this.Right.Id && this.Left.ModifiedUtc > this.Right.ModifiedUtc);
-		return swap ? new(this.BookId, this.SongId, this.ExpectedJson, this.Right, this.Left, this.CanResolve) : this;
+		return swap ? new(this.BookId, this.SongId, this.ExpectedJson, this.Right, this.Left, this.CanResolve, this.SingleChart) : this;
 	}
 
 	/// <summary>Describes the selected resolution and only the sheet usages it will redirect.</summary>
@@ -44,7 +48,10 @@ public sealed class SongVersionComparison
 		(string Title, string Message, string Accept) result;
 		if (choice == SongVersionChoice.KeepBoth)
 		{
-			result = ("Keep Both Sheets?", "Make both sheets active. Neither sheet will be deleted.", "Keep Both");
+			string message = this.SingleChart
+				? "Keep the current chart active and save the other version in Manage Sheets."
+				: "Make both sheets active. Neither sheet will be deleted.";
+			result = ("Keep Both Sheets?", message, "Keep Both");
 		}
 		else
 		{

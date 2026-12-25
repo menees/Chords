@@ -34,6 +34,7 @@ public partial class MainPage
 			menu.AddAction("App and Editor", () => ShowOptionsGroupAsync(menu, new AppEditorOptionsPage(this.session)));
 			this.AddPerformanceOptions(menu);
 			this.AddBookOptions(menu);
+			menu.AddAbout();
 			await ShowOptionsGroupAsync(this, menu).ConfigureAwait(true);
 			if (resume)
 			{
@@ -45,16 +46,6 @@ public partial class MainPage
 	{
 		options.AddSection("Performance");
 		options.AddSubsection("Book Defaults");
-		options.AddAction("Instruments", async () =>
-		{
-			InstrumentSettingsPage page = new(this.session);
-			await ScreenNavigation.PushAsync(options, page).ConfigureAwait(true);
-			await page.Completion.ConfigureAwait(true);
-			if (page.RenamedInstrument)
-			{
-				this.RefreshCatalogAfterEdit("Instrument renamed.", refreshSetlistOverview: false);
-			}
-		});
 		options.AddAction("Metronome Defaults", async () =>
 		{
 			MetronomePage page = new(null, this.session, this.metronome);

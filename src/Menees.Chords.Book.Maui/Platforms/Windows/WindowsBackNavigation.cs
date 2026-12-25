@@ -75,7 +75,9 @@ internal sealed class WindowsBackNavigation
 		if (root is ListViewItem { IsLoaded: true, ActualHeight: > 0 } item)
 		{
 			double top = item.TransformToVisual(list).TransformPoint(new(0, 0)).Y;
-			if (top + item.ActualHeight > 0 && top < list.ActualHeight)
+
+			// Focusing a partially visible row can scroll it into view and undo the restored viewport.
+			if (top >= 0 && top + item.ActualHeight <= list.ActualHeight)
 			{
 				result = item;
 			}

@@ -132,29 +132,12 @@ public sealed class Chord
 			throw new ArgumentOutOfRangeException(nameof(notation));
 		}
 
-		Chord result = this;
 		if (notation != this.Notation)
 		{
 			Conditions.RequireNonNull(key);
-			string root = MusicTheory.ChangeNoteNotation(this.Root, this.Notation, notation, key);
-			string? bass = this.Bass is null ? null : MusicTheory.ChangeNoteNotation(this.Bass, this.Notation, notation, key);
-			IReadOnlyList<string> modifiers = this.Modifiers;
-			int romanRootIndex = this.Root[0] is '#' or 'b' ? 1 : 0;
-			bool sourceRomanMinor = this.Notation == Notation.Roman && char.IsLower(this.Root[romanRootIndex]);
-			if (notation == Notation.Roman && MusicTheory.IsMinor(modifiers))
-			{
-				root = root.ToLowerInvariant();
-				modifiers = [.. modifiers.Skip(1)];
-			}
-			else if (sourceRomanMinor && !MusicTheory.IsMinor(modifiers))
-			{
-				modifiers = ["m", .. modifiers];
-			}
-
-			result = this.WithNotes(root, modifiers, bass, notation);
 		}
 
-		return result;
+		return this.ProjectNotation(notation, key)!;
 	}
 
 	/// <summary>
@@ -213,6 +196,22 @@ public sealed class Chord
 
 	#endregion
 
+	#region Internal Methods
+
+	internal Chord? ProjectNotation(Notation notation, Key? key)
+	{
+		Chord? result = this;
+		if (notation != this.Notation)
+		{
+			bool needsKey = notation == Notation.Name || this.Notation == Notation.Name;
+			result = key is null && needsKey ? null : this.ConvertNotation(notation, key);
+		}
+
+		return result;
+	}
+
+	#endregion
+
 	#region Private Methods
 
 	private static string NormalizeNote(string note)
@@ -231,6 +230,26 @@ public sealed class Chord
 		};
 
 		return result;
+	}
+
+	private Chord ConvertNotation(Notation notation, Key? key)
+	{
+		string root = MusicTheory.ChangeNoteNotation(this.Root, this.Notation, notation, key);
+		string? bass = this.Bass is null ? null : MusicTheory.ChangeNoteNotation(this.Bass, this.Notation, notation, key);
+		IReadOnlyList<string> modifiers = this.Modifiers;
+		int romanRootIndex = this.Root[0] is '#' or 'b' ? 1 : 0;
+		bool sourceRomanMinor = this.Notation == Notation.Roman && char.IsLower(this.Root[romanRootIndex]);
+		if (notation == Notation.Roman && MusicTheory.IsMinor(modifiers))
+		{
+			root = root.ToLowerInvariant();
+			modifiers = [.. modifiers.Skip(1)];
+		}
+		else if (sourceRomanMinor && !MusicTheory.IsMinor(modifiers))
+		{
+			modifiers = ["m", .. modifiers];
+		}
+
+		return this.WithNotes(root, modifiers, bass, notation);
 	}
 
 	private Chord WithNotes(string root, IReadOnlyList<string> modifiers, string? bass, Notation notation)

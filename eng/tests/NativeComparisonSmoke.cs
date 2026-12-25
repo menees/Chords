@@ -14,6 +14,10 @@ internal static class NativeComparisonSmoke
 		using FileSystemBookStore store = new(Path.Combine(AppContext.BaseDirectory, "DisposableComparison"));
 		Guid device = Guid.NewGuid();
 		BookLocation book = await store.CreateBookAsync("Native comparison", device);
+		string empty = await store.ReadDatabaseJsonAsync(book);
+		ChordDatabase legacy = DatabaseJson.Deserialize(empty);
+		legacy.SchemaVersion = ChordDatabase.LegacySchemaVersion;
+		await store.CommitMetadataAsync(book, empty, legacy);
 		BookApplicationSession app = new();
 		await app.ActivateAsync(store, book);
 		Guid song = await app.CreateSongAsync("Disposable song", [], [], "Left\r\n[C]Shared\nOld\n", device);

@@ -283,7 +283,10 @@ public sealed partial class CloudSyncPage : ContentPage
 			+ $"downloaded {result.DownloadedSheets} sheets and {confirmed.Changes.DownloadedSetlists.Count} setlists; "
 			+ $"retained {result.RecoveredSheets} recovery sheets.";
 		this.transferBar.Progress = 1;
-		this.status.Text = confirmed.HasChanges ? $"Sync completed in {elapsed}." : $"Already up to date. Elapsed {elapsed}.";
+		int skipped = confirmed.DeferredConflictCount;
+		this.status.Text = skipped > 0
+			? $"Sync completed in {elapsed}. Skipped {skipped} {(skipped == 1 ? "assignment" : "assignments")}. See the report for details."
+			: confirmed.HasChanges ? $"Sync completed in {elapsed}." : $"Already up to date. Elapsed {elapsed}.";
 	}
 
 	private async void HandleDownload(object? sender, EventArgs e)
@@ -378,7 +381,8 @@ public sealed partial class CloudSyncPage : ContentPage
 			result += "\n" + description;
 		}
 
-		return result + "\n" + BookSyncChangeReport.Format(review.Changes, completed);
+		// Leave scrollable space below the last line while the progress bar is visible.
+		return result + "\n" + BookSyncChangeReport.Format(review.Changes, completed) + (completed ? string.Empty : "\n");
 	}
 
 	private async Task RunAsync(Func<CancellationToken, Task> action)
@@ -402,6 +406,11 @@ public sealed partial class CloudSyncPage : ContentPage
 			{
 				this.status.Text = this.downloading ? "Download canceled. Your current book was retained; choose Download Book to try again."
 					: "Canceled. Transfer progress was retained; use Sync Now to resume.";
+			}
+			catch (SyncMergeException exception) when (exception.Details.Count > 0)
+			{
+				this.status.Text = exception.Message;
+				this.report.Text = "Sync stopped\n\n" + string.Join("\n\n", exception.Details) + "\n";
 			}
 #pragma warning disable CA1031 // Report authentication, provider and persistence failures at the UI boundary.
 			catch (Exception exception)

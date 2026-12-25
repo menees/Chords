@@ -12,20 +12,45 @@ internal static class ChordSymbolFormatter
 {
 	#region Internal Methods
 
-	internal static void AppendTo(XElement element, Chord chord, bool isParenthesized)
+	internal static void AppendTo(
+		XElement element, Chord chord, bool isParenthesized, ChordNotationOptions? notation, Key? key)
 	{
+		Chord? secondary = null;
+		if (notation is not null)
+		{
+			Chord? primary = chord.ProjectNotation(notation.Primary, key);
+			if (notation.Secondary is Notation alternate)
+			{
+				secondary = chord.ProjectNotation(alternate, key);
+				if (primary is null || secondary is null)
+				{
+					primary = null;
+					secondary = null;
+				}
+			}
+
+			chord = primary ?? chord;
+		}
+
+		if (secondary is not null)
+		{
+			XElement pair = new("span", new XAttribute("class", "chord-pair"));
+			element.Add(pair);
+			element = pair;
+		}
+
 		if (isParenthesized)
 		{
 			element.Add("(");
 		}
 
-		if (chord.Notation == Notation.Nashville)
+		AppendSymbol(element, chord, includeAnnotation: secondary is null);
+		if (secondary is not null)
 		{
-			AppendNashville(element, chord);
-		}
-		else
-		{
-			element.Add(chord.Name);
+			XElement alternate = new("span", new XAttribute("class", "chord-secondary"), " (");
+			AppendSymbol(alternate, secondary, includeAnnotation: false);
+			alternate.Add(")");
+			element.Add(alternate, chord.Annotation);
 		}
 
 		if (isParenthesized)
@@ -37,6 +62,22 @@ internal static class ChordSymbolFormatter
 	#endregion
 
 	#region Private Methods
+
+	private static void AppendSymbol(XElement element, Chord chord, bool includeAnnotation)
+	{
+		if (chord.Notation == Notation.Nashville)
+		{
+			AppendNashville(element, chord);
+			if (includeAnnotation)
+			{
+				element.Add(chord.Annotation);
+			}
+		}
+		else
+		{
+			element.Add(!includeAnnotation && chord.Annotation is string annotation ? chord.Name[..^annotation.Length] : chord.Name);
+		}
+	}
 
 	private static void AppendNashville(XElement element, Chord chord)
 	{
@@ -86,8 +127,6 @@ internal static class ChordSymbolFormatter
 		{
 			element.Add("/" + Accidentals(chord.Bass));
 		}
-
-		element.Add(chord.Annotation);
 	}
 
 	private static bool IsMajor(string modifier)

@@ -206,7 +206,7 @@ public static class BookSyncCoordinator
 		await PublishAsync(store, location, replica, journal, document, progress, maximumConcurrentTransfers, cancellationToken).ConfigureAwait(false);
 		if (replica is CloudBookLease && document.Direction != SyncDirection.UpdateThisDevice)
 		{
-			await CloudWriteIntent.CleanupAsync(replica, document.GetCloudDatabase(), document.GetTargetDatabase(), progress, cancellationToken)
+			await CloudWriteIntent.CleanupAsync(replica, document.GetCloudDatabase(), document.GetCloudTargetDatabase(), progress, cancellationToken)
 				.ConfigureAwait(false);
 		}
 
@@ -267,7 +267,7 @@ public static class BookSyncCoordinator
 				: cloud is not null && cloud.DatabaseItem.Id.Value == pending.CloudCatalog.Id
 					&& cloud.DatabaseItem.Version.Value == pending.CloudCatalog.Version;
 			bool committedCloud = pending.Direction != SyncDirection.UpdateThisDevice
-				&& cloud is not null && CatalogEquals(cloud, pending.TargetJson);
+				&& cloud is not null && CatalogEquals(cloud, pending.CloudCommitJson);
 			if (pending.Direction != direction || pending.RecoveryEpoch != recoveryEpoch
 				|| (replica is CloudBookLease activeLease && pending.CloudLeaseToken != activeLease.Token)
 				|| (localJson != pending.LocalJson && localJson != pending.TargetJson)
@@ -394,14 +394,14 @@ public static class BookSyncCoordinator
 		CloudBookSnapshot? current = await CloudBookReader.ReadAsync(replica, cancellationToken).ConfigureAwait(false);
 		SyncItemReceipt? commitReceipt = await journal.ReadReceiptAsync(document, Guid.Empty, cancellationToken).ConfigureAwait(false);
 		if (commitReceipt is not null && (commitReceipt.Name != "database.json"
-			|| commitReceipt.Length != Encoding.UTF8.GetByteCount(document.TargetJson)
+			|| commitReceipt.Length != Encoding.UTF8.GetByteCount(document.CloudCommitJson)
 			|| current is null || current.DatabaseItem.Id.Value != commitReceipt.Id
 			|| current.Database.Id != document.BookId))
 		{
 			throw new InvalidDataException("The recorded cloud commit does not match this book and transfer.");
 		}
 
-		bool cloudCommitted = commitReceipt is not null || (current is not null && CatalogEquals(current, document.TargetJson));
+		bool cloudCommitted = commitReceipt is not null || (current is not null && CatalogEquals(current, document.CloudCommitJson));
 		if (!cloudCommitted)
 		{
 			RequireCloudBaseline(document, current);
@@ -443,7 +443,7 @@ public static class BookSyncCoordinator
 			{
 				CloudBookSnapshot? latest = await CloudBookReader.ReadAsync(replica, cancellationToken).ConfigureAwait(false);
 				CloudReplicaItem result;
-				if (latest is not null && CatalogEquals(latest, document.TargetJson))
+				if (latest is not null && CatalogEquals(latest, document.CloudCommitJson))
 				{
 					result = latest.DatabaseItem;
 				}
@@ -454,7 +454,7 @@ public static class BookSyncCoordinator
 					IReadOnlyDictionary<string, CloudReplicaItem> finalItems = latest?.FolderItems
 						?? CloudBookReader.IndexItems(await replica.ListOrGetChangesAsync(null, cancellationToken).ConfigureAwait(false));
 					await RequireUploadedAssetsAsync(journal, document, finalItems, cancellationToken).ConfigureAwait(false);
-					using MemoryStream bytes = new(Encoding.UTF8.GetBytes(document.TargetJson), writable: false);
+					using MemoryStream bytes = new(Encoding.UTF8.GetBytes(document.CloudCommitJson), writable: false);
 					result = document.CloudCatalog is null
 						? await replica.CreateAsync("database.json", bytes, cancellationToken).ConfigureAwait(false)
 						: await replica.ReplaceAsync(
@@ -468,10 +468,19 @@ public static class BookSyncCoordinator
 		}
 		else
 		{
-			// This also covers a committed request whose response or local receipt was lost.
 			if (commitReceipt is null)
 			{
-				await journal.SaveReceiptAsync(document, Guid.Empty, current!.DatabaseItem, cancellationToken).ConfigureAwait(false);
+				if (current!.DatabaseItem.Version.Value == document.CloudCatalog?.Version && document.Assets.Any(asset => asset.Stage))
+				{
+					// An unchanged cloud catalog can still have sheets that this device needs to download.
+					await DownloadOnlyAsync(store, location, replica, journal, document, progress, maximumConcurrentTransfers, cancellationToken)
+						.ConfigureAwait(false);
+				}
+				else
+				{
+					// A committed request may have lost its response or local receipt.
+					await journal.SaveReceiptAsync(document, Guid.Empty, current.DatabaseItem, cancellationToken).ConfigureAwait(false);
+				}
 			}
 		}
 	}
@@ -485,8 +494,16 @@ public static class BookSyncCoordinator
 		state.LastSuccessfulSyncUtc = completed;
 		state.LastLocalRevision = document.GetTargetDatabase().Revision.Revision.ToString();
 		state.RecoveryEpoch = document.RecoveryEpoch;
-		ChordDatabase acceptedCloud = document.Direction == SyncDirection.UpdateThisDevice ? document.GetCloudDatabase()! : document.GetTargetDatabase();
-		state.MergeBase = JsonSerializer.Serialize(BookSyncMerger.CreateBase(acceptedCloud));
+		ChordDatabase acceptedCloud = document.Direction == SyncDirection.UpdateThisDevice
+			? document.GetCloudDatabase()! : document.GetCloudTargetDatabase();
+		BookMergeBase baseline = BookSyncMerger.CreateBase(acceptedCloud);
+		foreach (SyncConflict conflict in document.Conflicts.Where(conflict => conflict.Winner == SyncSide.Neither))
+		{
+			// The two copies still differ. Claiming a shared version could silently resolve the conflict on the next sync.
+			baseline.Entities.Remove(conflict.EntityId);
+		}
+
+		state.MergeBase = JsonSerializer.Serialize(baseline);
 		state.TrackedItems.Clear();
 		await lease.SaveStateAsync(state, cancellationToken).ConfigureAwait(false);
 		return completed;
@@ -557,11 +574,17 @@ public static class BookSyncCoordinator
 			}
 			else
 			{
-				throw new SyncMergeException("The selected sheet has no matching source bytes. Neither book was changed.");
+				throw new SyncMergeException("A sheet has no matching source bytes. See the report for the affected sheet.")
+				{
+					Details = [new SyncFailureDetails(merge.Database).Describe(file) + " — No matching source bytes."],
+				};
 			}
 
 			long length = sourceItem?.Length ?? localFile?.ObservedLength
-				?? throw new SyncMergeException("A sheet has no recorded length. Validate or reconcile the book before syncing.");
+				?? throw new SyncMergeException("A sheet has no recorded length. Validate or reconcile the book before syncing.")
+				{
+					Details = [new SyncFailureDetails(merge.Database).Describe(file) + " — No recorded length."],
+				};
 			if (upload)
 			{
 				if (cloudLeaseToken.HasValue)
@@ -594,9 +617,45 @@ public static class BookSyncCoordinator
 			document.Assets.Add(new(file.Id, file.RelativePath, file.ContentHash, length, localSourceId, sourceItem, stage, upload, overwrite));
 		}
 
-		document.TargetJson = DatabaseJson.Serialize(merge.Database);
-		document.SetParsedTarget(merge.Database);
+		SetTargetCatalogs(document, merge, local, snapshot);
 		return document;
+	}
+
+	private static void SetTargetCatalogs(SyncTransferDocument document, BookMergeResult merge, ChordDatabase local, CloudBookSnapshot? snapshot)
+	{
+		if (merge.CloudTarget is { } cloudTarget)
+		{
+			document.SchemaVersion = SyncTransferDocument.SplitTargetSchema;
+			document.CloudTargetJson = SerializeSplitTarget(cloudTarget, snapshot!.Database, snapshot.DatabaseJson);
+			document.SetParsedCloudTarget(cloudTarget);
+			document.TargetJson = SerializeSplitTarget(merge.Database, local, document.LocalJson);
+		}
+		else if (document.Direction == SyncDirection.UpdateThisDevice && snapshot is not null && !ReferenceEquals(merge.Database, snapshot.Database))
+		{
+			// Keep the accepted cloud revision when a pull introduces no local recovery or other changes.
+			document.TargetJson = SerializeSplitTarget(merge.Database, snapshot.Database, snapshot.DatabaseJson);
+		}
+		else
+		{
+			document.TargetJson = DatabaseJson.Serialize(merge.Database);
+		}
+
+		document.SetParsedTarget(merge.Database);
+	}
+
+	private static string SerializeSplitTarget(ChordDatabase target, ChordDatabase previous, string previousJson)
+	{
+		// Avoid rewriting an otherwise unchanged catalog on every retry of a deferred conflict.
+		RevisionStamp mergedRevision = target.Revision;
+		target.Revision = previous.Revision;
+		string sameRevision = DatabaseJson.Serialize(target);
+		if (sameRevision != previousJson && sameRevision != DatabaseJson.Serialize(previous))
+		{
+			target.Revision = mergedRevision;
+			sameRevision = DatabaseJson.Serialize(target);
+		}
+
+		return sameRevision;
 	}
 
 	private static bool SameContent(SongFile file, SongFile? other)
@@ -641,7 +700,10 @@ public static class BookSyncCoordinator
 			if (current is null || !current.ManagedItems.TryGetValue(asset.FileId, out CloudReplicaItem? item)
 				|| asset.SourceItem is null || item.Id.Value != asset.SourceItem.Id || item.Version.Value != asset.SourceItem.Version)
 			{
-				throw new SyncMergeException("A referenced cloud sheet changed during sync. Neither catalog was replaced.");
+				throw new SyncMergeException("A referenced cloud sheet changed during sync. Neither catalog was replaced.")
+				{
+					Details = [$"Sheet “{PortableManagedFileName.GetDisplayName(asset.Name, asset.FileId)}” — Changed during sync."],
+				};
 			}
 		}
 	}
@@ -658,7 +720,10 @@ public static class BookSyncCoordinator
 			if (receipt is null || !items.TryGetValue(asset.Name, out CloudReplicaItem? item)
 				|| item.Id.Value != receipt.Id || item.Version.Value != receipt.Version || item.Length != asset.Length)
 			{
-				throw new SyncMergeException("An uploaded cloud sheet changed before commit. Neither catalog was replaced; refresh the review.");
+				throw new SyncMergeException("An uploaded cloud sheet changed before commit. Use Sync Now to compare again.")
+				{
+					Details = [$"Sheet “{PortableManagedFileName.GetDisplayName(asset.Name, asset.FileId)}” — Changed before the catalog was saved."],
+				};
 			}
 		}
 	}
@@ -711,7 +776,10 @@ public static class BookSyncCoordinator
 		{
 			if (asset.OverwriteItem is not null)
 			{
-				throw new SyncMergeException("The cloud sheet selected for replacement is missing. Use Sync Now to compare again.");
+				throw new SyncMergeException("The cloud sheet selected for replacement is missing. Use Sync Now to compare again.")
+				{
+					Details = [$"Sheet “{PortableManagedFileName.GetDisplayName(asset.Name, asset.FileId)}” — Missing from the cloud book."],
+				};
 			}
 
 			await using Stream staged = await OpenStageAsync(journal, document, asset, cancellationToken).ConfigureAwait(false);

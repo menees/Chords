@@ -33,6 +33,16 @@ internal static class PerformanceTranspose
 			: key.Root.Length > 1 && key.Root[1] == 'b' ? AccidentalPreference.Flats
 			: key.Root.Contains('#') ? AccidentalPreference.Sharps : AccidentalPreference.Default;
 
+	public static int GetSourceSoundingOffset(Document document, int? catalogCapo, CapoBehavior catalogBehavior)
+	{
+		int? authoredCapo = SongFileAnalyzer.GetSourceCapo(document);
+		int capo = authoredCapo ?? catalogCapo ?? 0;
+
+		// A sheet with its own capo can contain shapes in a different key from the catalog arrangement.
+		CapoBehavior behavior = authoredCapo is null || authoredCapo == catalogCapo ? catalogBehavior : CapoBehavior.DisplayOnly;
+		return GetShownSemitones(0, capo, behavior) + capo;
+	}
+
 	public static Document Transform(Document document, Key key, int chordTranspose, int keyTranspose, AccidentalPreference spelling)
 		=> chordTranspose == 0 && keyTranspose == 0 && spelling == AccidentalPreference.Default ? document
 			: new TransposeTransformer(document, checked((sbyte)chordTranspose), key, spelling)

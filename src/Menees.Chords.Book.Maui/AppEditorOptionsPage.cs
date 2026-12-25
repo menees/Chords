@@ -1,3 +1,9 @@
+#region Using Directives
+
+using Menees.Chords.Book.Application;
+
+#endregion
+
 namespace Menees.Chords.Book.Maui;
 
 internal sealed partial class AppEditorOptionsPage : OptionsGroupPage
@@ -13,8 +19,10 @@ internal sealed partial class AppEditorOptionsPage : OptionsGroupPage
 
 	private readonly BookSession session;
 	private readonly Guid bookId;
+	private readonly string bookDefaultNotation;
 	private readonly Picker theme = new();
 	private readonly CheckBox longNames = new();
+	private readonly Dictionary<string, CheckBox> notations = new(StringComparer.Ordinal);
 	private AppTheme savedTheme;
 	private bool savedLongNames;
 
@@ -32,6 +40,7 @@ internal sealed partial class AppEditorOptionsPage : OptionsGroupPage
 	{
 		this.session = session;
 		this.bookId = session.Database!.Id;
+		this.bookDefaultNotation = session.Database.BookSettings.DefaultDisplayProfile.NotationSystem;
 		this.savedLongNames = session.Database.BookSettings.UseLongChordProDirectiveNames;
 		this.savedTheme = global::Microsoft.Maui.Controls.Application.Current?.UserAppTheme ?? AppTheme.Unspecified;
 		this.theme.ItemsSource = Array.ConvertAll(Themes, choice => choice.Name);
@@ -57,6 +66,10 @@ internal sealed partial class AppEditorOptionsPage : OptionsGroupPage
 			Text = "Convert To ChordPro uses long names such as {title:} and {start_of_chorus:}. "
 				+ "Turn this off to use short names such as {t:} and {soc:}. Applies to all songs in this book and syncs with the book.",
 		});
+
+		this.AddSection("Available Chord Notations");
+		this.AddContent(new Label { Text = "Applies to all books on this device. Each book’s default notation is always available." });
+		this.AddNotationChoices();
 	}
 
 	#endregion
@@ -65,10 +78,13 @@ internal sealed partial class AppEditorOptionsPage : OptionsGroupPage
 
 	private AppTheme SelectedTheme => Themes[Math.Max(0, this.theme.SelectedIndex)].Theme;
 
+	private bool HasChanges => this.longNames.IsChecked != this.savedLongNames || this.SelectedTheme != this.savedTheme
+		|| !this.session.EnabledNotations.SetEquals(this.ReadEnabledNotations());
+
 	protected override Task LeaveAsync(CancellationToken cancellationToken)
 		=> ScreenNavigation.LeaveEditorAsync(
 			this,
-			this.longNames.IsChecked != this.savedLongNames || this.SelectedTheme != this.savedTheme,
+			this.HasChanges,
 			() => this.SaveAsync(cancellationToken),
 			() => this.PopAsync(cancellationToken),
 			cancellationToken);
@@ -89,8 +105,41 @@ internal sealed partial class AppEditorOptionsPage : OptionsGroupPage
 			this.savedTheme = selected;
 		}
 
+		this.session.SaveEnabledNotations(this.ReadEnabledNotations());
 		await this.PopAsync(cancellationToken).ConfigureAwait(true);
 	}
+
+	private void AddNotationChoices()
+	{
+		VerticalStackLayout choices = [];
+		foreach (string notation in ChordNotationSettings.Choices)
+		{
+			bool required = notation == this.bookDefaultNotation;
+			string label = required ? $"{notation} (current book default)" : notation;
+			CheckBox check = new() { IsChecked = required || this.session.EnabledNotations.Contains(notation), IsEnabled = !required };
+			SemanticProperties.SetDescription(check, label);
+			this.notations.Add(notation, check);
+
+			Grid row = new() { ColumnDefinitions = [new(GridLength.Auto), new(GridLength.Star)] };
+			row.Add(check);
+			Label caption = new() { Text = label, VerticalOptions = LayoutOptions.Center };
+			if (!required)
+			{
+				TapGestureRecognizer toggle = new();
+				toggle.Tapped += (_, _) => check.IsChecked = !check.IsChecked;
+				caption.GestureRecognizers.Add(toggle);
+			}
+
+			row.Add(caption, 1);
+			choices.Children.Add(row);
+		}
+
+		this.AddContent(choices);
+	}
+
+	private IEnumerable<string> ReadEnabledNotations()
+		=> this.notations.Where(entry => entry.Key == this.bookDefaultNotation
+			? this.session.EnabledNotations.Contains(entry.Key) : entry.Value.IsChecked).Select(entry => entry.Key);
 
 	#endregion
 }

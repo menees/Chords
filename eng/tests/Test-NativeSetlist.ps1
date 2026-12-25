@@ -1,6 +1,9 @@
 # Runs the native fixture or packages the browsing benchmark for another Windows PC.
 param(
     [switch]$DisplaySettings,
+    [switch]$SyncReport,
+    [switch]$SongBrowser,
+    [switch]$CaptureScreenshots,
     [switch]$BrowseBenchmark,
     [switch]$PackageBrowseBenchmark,
     [switch]$ProfileBrowseBenchmark,
@@ -12,6 +15,8 @@ $ErrorActionPreference = 'Stop'
 if ($BrowseBenchmark -and $PackageBrowseBenchmark) { throw 'Choose whether to run or package the benchmark.' }
 if ($ProfileBrowseBenchmark -and !$BrowseBenchmark -and !$PackageBrowseBenchmark) { throw 'Choose whether to run or package the phase profile.' }
 if ($DisplaySettings -and ($BrowseBenchmark -or $PackageBrowseBenchmark)) { throw 'Choose display settings or the browsing benchmark.' }
+if ($SyncReport -and ($DisplaySettings -or $BrowseBenchmark -or $PackageBrowseBenchmark)) { throw 'Run the sync report check on its own.' }
+if ($SongBrowser -and ($DisplaySettings -or $SyncReport -or $BrowseBenchmark -or $PackageBrowseBenchmark)) { throw 'Run the song browser check on its own.' }
 $profileBuild = @()
 $benchmarkArgs = @('--browse-benchmark')
 if ($ProfileBrowseBenchmark)
@@ -108,9 +113,47 @@ elseif ($DisplaySettings)
 {
     dotnet run --project (Join-Path $fixtureDirectory 'Smoke.csproj') -- --display-settings
 }
+elseif ($SyncReport)
+{
+    dotnet run --project (Join-Path $fixtureDirectory 'Smoke.csproj') -- --sync-report
+}
+elseif ($SongBrowser)
+{
+    dotnet run --project (Join-Path $fixtureDirectory 'Smoke.csproj') -- --song-browser
+}
 else
 {
-    dotnet run --project (Join-Path $fixtureDirectory 'Smoke.csproj') -- --open $startupFile
+    $previousCapture = $env:CHORDBOOK_SMOKE_CAPTURE_SCREENSHOTS
+    $previousPhase = $env:CHORDBOOK_SMOKE_PHASE
+    try
+    {
+        if ($CaptureScreenshots) { $env:CHORDBOOK_SMOKE_CAPTURE_SCREENSHOTS = '1' }
+        $fixtureProject = Join-Path $fixtureDirectory 'Smoke.csproj'
+        dotnet build $fixtureProject
+        if ($LASTEXITCODE -ne 0) { throw "Native acceptance build failed. Fixture: $fixtureDirectory" }
+        foreach ($phase in @('Browser', 'Setlists', 'Editor', 'Sync'))
+        {
+            $env:CHORDBOOK_SMOKE_PHASE = $phase
+            dotnet run --no-build --project $fixtureProject -- --open $startupFile
+            $runExitCode = $LASTEXITCODE
+            $result = Get-ChildItem -LiteralPath (Join-Path $fixtureDirectory 'bin') -Filter result.txt -Recurse |
+                Where-Object { $_.Directory.Name -eq $phase } | Select-Object -First 1
+            if (!$result) { throw "The $phase phase produced no result (exit $runExitCode). Fixture: $fixtureDirectory" }
+            $message = [IO.File]::ReadAllText($result.FullName)
+            $message
+            if ($runExitCode -ne 0 -or !$message.StartsWith('PASS:'))
+            {
+                throw "The $phase phase failed (exit $runExitCode). Fixture: $fixtureDirectory"
+            }
+        }
+        "PASS: Full Windows acceptance completed all four phases. Fixture: $fixtureDirectory"
+        return
+    }
+    finally
+    {
+        $env:CHORDBOOK_SMOKE_CAPTURE_SCREENSHOTS = $previousCapture
+        $env:CHORDBOOK_SMOKE_PHASE = $previousPhase
+    }
 }
 $runExitCode = $LASTEXITCODE
 $resultFile = Get-ChildItem -LiteralPath (Join-Path $fixtureDirectory 'bin') -Filter result.txt -Recurse | Select-Object -First 1

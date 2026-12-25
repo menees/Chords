@@ -49,6 +49,7 @@ internal static class Program
 		string command = args[0].ToLowerInvariant();
 		int result = command switch
 		{
+			"upgrade-charts" when args.Length == 2 => await UpgradeChartsAsync(args[1]).ConfigureAwait(false),
 			"load" when args.Length == 2 => await LoadAsync(args[1]).ConfigureAwait(false),
 			"create" when args.Length == CommandAndTwoArguments => await CreateAsync(args[1], args[2]).ConfigureAwait(false),
 			"validate" when args.Length == 2 => await ValidateAsync(args[1]).ConfigureAwait(false),
@@ -70,6 +71,15 @@ internal static class Program
 			_ => ShowUsage(),
 		};
 		return result;
+	}
+
+	private static async Task<int> UpgradeChartsAsync(string bookDirectory)
+	{
+		using FileSystemBookStore store = CreateStore(bookDirectory);
+		BookLocation location = await store.OpenBookAsync(bookDirectory).ConfigureAwait(false);
+		bool changed = await BookChartMigration.UpgradeAsync(store, location, HarnessDeviceId).ConfigureAwait(false);
+		Console.WriteLine(changed ? "Converted to one chart per song." : "Already converted.");
+		return 0;
 	}
 
 	private static async Task<int> BackupAsync(string bookDirectory, string outputPath)
@@ -185,6 +195,7 @@ internal static class Program
 			  create <books-root> <name>
 			  load <book-folder>
 			  validate <book-folder>
+			  upgrade-charts <book-folder>
 			  reconcile <book-folder> [--apply]
 			  search <book-folder> <query>
 			  import <book-folder> <source-file>

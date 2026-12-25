@@ -193,6 +193,10 @@ body {
 	line-height: var(--chord-line-spacing);
 }
 
+.chord-pair {
+	white-space: nowrap;
+}
+
 .chord-extension {
 	font-size: 0.7em;
 	line-height: 0;

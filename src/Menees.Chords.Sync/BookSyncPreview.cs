@@ -40,8 +40,8 @@ public sealed class BookSyncPreview
 		bool localChanged = document.TargetJson != document.LocalJson
 			&& document.TargetJson != (canonicalLocal ??= DatabaseJson.Serialize(local));
 		bool cloudChanged = cloud is null || (document.Direction != SyncDirection.UpdateThisDevice
-			&& document.TargetJson != document.CloudJson
-			&& document.TargetJson != (document.CloudJson == document.LocalJson
+			&& document.CloudCommitJson != document.CloudJson
+			&& document.CloudCommitJson != (document.CloudJson == document.LocalJson
 				? canonicalLocal ?? DatabaseJson.Serialize(local) : canonicalCloud ?? DatabaseJson.Serialize(cloud)));
 		this.HasChanges = resumed || upgradeLocal || localChanged || cloudChanged
 			|| (upgradeCloud && document.Direction != SyncDirection.UpdateThisDevice) || document.Assets.Any(asset => asset.Stage || asset.Upload);
@@ -71,6 +71,9 @@ public sealed class BookSyncPreview
 	public long EstimatedBytes => this.Document.Assets.Where(asset => asset.Stage).Sum(asset => asset.Length);
 
 	public IReadOnlyList<SyncConflict> Conflicts => this.Document.Conflicts.AsReadOnly();
+
+	/// <summary>Gets the number of conflicts left for both replicas to retain.</summary>
+	public int DeferredConflictCount => this.Document.Conflicts.Count(conflict => conflict.Winner == SyncSide.Neither);
 
 	public int RecoveryCount => this.Document.RecoveryCount;
 
@@ -116,6 +119,12 @@ public sealed class BookSyncPreview
 				names.TryAdd("Setlist:" + setlist.Id, "Setlist: " + setlist.Name);
 			}
 
+			Dictionary<Guid, InstrumentProfile> instruments = database.InstrumentProfiles.ToDictionary(profile => profile.Id);
+			foreach (SongInstrumentSetting setting in database.SongInstrumentSettings)
+			{
+				names.TryAdd("SongInstrumentSetting:" + setting.Id, $"Song “{songs[setting.SongId]}” · {instruments[setting.InstrumentProfileId].Name}");
+			}
+
 			names.TryAdd("BookName:" + database.Id, "Book name");
 			names.TryAdd("BookSettings:" + database.Id, "Book settings");
 		}
@@ -124,7 +133,7 @@ public sealed class BookSyncPreview
 		{
 			string name = names.GetValueOrDefault(conflict.EntityId, "Book item");
 			string winner = conflict.Winner == SyncSide.Local ? "this device" : "OneDrive";
-			return name + " — use " + winner + ".";
+			return name + " — " + (conflict.Resolution ?? $"use {winner}.");
 		}).ToArray());
 	}
 

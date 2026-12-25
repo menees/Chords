@@ -198,6 +198,11 @@ public sealed partial class BookApplicationSession
 			{
 				SongCatalogItem song = items[entry.SongId];
 				List<string> details = [];
+				if (entry.PerformancePreset is PerformancePreset preset)
+				{
+					details.Add(preset == PerformancePreset.Song ? "Use Song Settings" : preset.ToString());
+				}
+
 				if (entry.InstrumentProfileId is Guid profileId && instruments.TryGetValue(profileId, out string? name))
 				{
 					details.Add(name);
@@ -424,11 +429,15 @@ public sealed partial class BookApplicationSession
 	public DisplayProfile GetDisplaySettings(Guid? songId = null) => this.GetDisplaySettings(songId, null);
 
 	/// <summary>Resolves book, song, and app-local device display settings.</summary>
-	public DisplayProfile GetDisplaySettings(Guid? songId, DeviceSettingsOverride? deviceOverride, DisplayOverride? songDeviceOverride = null)
+	public DisplayProfile GetDisplaySettings(
+		Guid? songId, DeviceSettingsOverride? deviceOverride, DisplayOverride? songDeviceOverride = null, IReadOnlySet<string>? enabledNotations = null)
 	{
 		ChordDatabase database = this.Database ?? throw new InvalidOperationException("No book is open.");
 		DisplayOverride? patch = songId is Guid id ? database.Songs.Single(song => song.Id == id).DisplayOverride : null;
-		return DisplaySettingsResolver.Resolve(database.BookSettings.DefaultDisplayProfile, deviceOverride?.Display, patch, songDeviceOverride);
+		DisplayProfile defaults = database.BookSettings.DefaultDisplayProfile;
+		DisplayProfile result = DisplaySettingsResolver.Resolve(defaults, deviceOverride?.Display, patch, songDeviceOverride);
+		result.NotationSystem = ChordNotationSettings.Resolve(result.NotationSystem, defaults.NotationSystem, enabledNotations);
+		return result;
 	}
 
 	public Task SaveDisplaySettingsAsync(Guid? songId, DisplayProfile? profile, Guid deviceId, CancellationToken cancellationToken = default)
@@ -456,6 +465,29 @@ public sealed partial class BookApplicationSession
 					database.BookSettings.DefaultDisplayProfile = SongDisplaySettings.Resolve(profile!, null);
 					database.BookSettings.Revision = NextRevision(database.BookSettings.Revision, deviceId, now);
 				}
+			},
+			deviceId,
+			cancellationToken,
+			refreshPredicatesFor: songId);
+	}
+
+	/// <summary>Saves one song's performance settings independently of its source and setlists.</summary>
+	public Task SaveSongPerformanceAsync(
+		Guid bookId, Guid songId, long revision, SongPerformance settings, Guid deviceId, CancellationToken cancellationToken = default)
+	{
+		ArgumentNullException.ThrowIfNull(settings);
+		_ = InstrumentSettingsService.ParseSpelling(settings.ChordSpellingPreference);
+		return this.MutateMetadataAsync(
+			(database, now) =>
+			{
+				Song song = database.Songs.Single(item => item.Id == songId);
+				if (database.Id != bookId || song.Revision.Revision != revision)
+				{
+					throw new InvalidOperationException("This song changed. Reopen its performance settings before saving.");
+				}
+
+				song.Performance = settings;
+				song.Revision = NextRevision(song.Revision, deviceId, now);
 			},
 			deviceId,
 			cancellationToken,
@@ -541,7 +573,8 @@ public sealed partial class BookApplicationSession
 		Guid? sheetOverride,
 		DeviceSettingsOverride? deviceOverride,
 		DisplayOverride? songDeviceOverride,
-		CancellationToken cancellationToken)
+		CancellationToken cancellationToken,
+		IReadOnlySet<string>? enabledNotations = null)
 	{
 		const int MaximumQuickTranspose = 11;
 		ArgumentOutOfRangeException.ThrowIfLessThan(transposeOffset, -MaximumQuickTranspose);
@@ -550,14 +583,20 @@ public sealed partial class BookApplicationSession
 		(IBookStore activeStore, BookLocation activeLocation) = this.GetActiveBook();
 		ChordDatabase database = this.Database ?? throw new InvalidOperationException("No book is open.");
 		Song song = database.Songs.Single(item => item.Id == songId);
-		SetlistEntry? entry = setlistId is Guid listId && entryId is Guid itemId
-			? database.Setlists.Single(list => list.Id == listId).Entries.Single(item => item.Id == itemId && item.SongId == songId) : null;
+		Setlist? setlist = setlistId is Guid listId && entryId.HasValue ? database.Setlists.Single(list => list.Id == listId) : null;
+		SetlistEntry? entry = setlist?.Entries.Single(item => item.Id == entryId && item.SongId == songId);
+		PerformancePreset preset = entry?.PerformancePreset ?? setlist?.PerformancePreset ?? PerformancePreset.Song;
+		bool singleChart = database.SchemaVersion == ChordDatabase.CurrentSchemaVersion;
 		InstrumentSettingsService instruments = new(this);
-		Guid? instrumentId = instrumentOverride ?? entry?.InstrumentProfileId ?? instruments.ResolveInstrument(songId, activeInstrumentId);
+		Guid? instrumentId = singleChart ? null : instrumentOverride ?? entry?.InstrumentProfileId ?? instruments.ResolveInstrument(songId, activeInstrumentId);
 		InstrumentProfile? instrument = instrumentId is Guid profileId ? database.InstrumentProfiles.Single(item => item.Id == profileId) : null;
 		SongInstrumentOptions setting = instrument is not null
-			? instruments.GetEffectiveOptions(song, instrument) : new();
-		int? capoFret = setting.CapoFret ?? InstrumentSettingsService.GetCatalogCapo(song);
+			? instruments.GetEffectiveOptions(song, instrument) : new(
+				song.Performance.TransposeSemitones,
+				preset == PerformancePreset.Song ? song.Performance.CapoFret : 0,
+				Spelling: InstrumentSettingsService.ParseSpelling(song.Performance.ChordSpellingPreference));
+		int? catalogCapo = InstrumentSettingsService.GetCatalogCapo(song);
+		int? capoFret = setting.CapoFret ?? catalogCapo;
 		SongFile? file = this.SelectPresentationFile(songId, setting.PreferredSongFileId, entry?.PreferredSongFileId, sheetOverride);
 
 		BookSongPresentation result;
@@ -571,42 +610,44 @@ public sealed partial class BookApplicationSession
 		}
 		else
 		{
-			DisplayProfile profile = DisplaySettingsResolver.Resolve(
-				database.BookSettings.DefaultDisplayProfile, deviceOverride?.Display, song.DisplayOverride, songDeviceOverride);
-			if (notationOverride is not null)
-			{
-				profile.NotationSystem = notationOverride;
-			}
-
+			DisplayProfile defaults = database.BookSettings.DefaultDisplayProfile;
+			DisplayProfile profile = DisplaySettingsResolver.Resolve(defaults, deviceOverride?.Display, song.DisplayOverride, songDeviceOverride);
+			profile.NotationSystem = ChordNotationSettings.Resolve(notationOverride ?? profile.NotationSystem, defaults.NotationSystem, enabledNotations);
 			SongDisplaySettings.Validate(profile);
 			int baseTranspose = entry?.TransposeSemitones ?? setting.TransposeSemitones;
-			int transpose = transposeOffset + PerformanceTranspose.GetShownSemitones(baseTranspose, capoFret, setting.CapoBehavior);
+			int? sourceOffset = singleChart ? song.Performance.WrittenToSoundingSemitones ?? catalogCapo ?? 0 : null;
+			int transpose = transposeOffset + (sourceOffset is int writtenOffset
+				? baseTranspose + writtenOffset - (capoFret ?? 0)
+				: PerformanceTranspose.GetShownSemitones(baseTranspose, capoFret, setting.CapoBehavior));
 			bool useShapeKey = profile.NotationSystem != "Letter";
 			bool concertPitch = instrument is not null && InstrumentSettingsService.UsesConcertPitch(instrument, setting);
-			int chartKeyTranspose = useShapeKey || concertPitch ? transpose - instruments.GetSourceSoundingOffset(song) : baseTranspose + transposeOffset;
-			int soundingKeyTranspose = concertPitch ? chartKeyTranspose : baseTranspose + transposeOffset;
+			CapoBehavior sourceCapoBehavior = singleChart ? CapoBehavior.DisplayOnly : instruments.GetSourceCapoBehavior(song.Id, file.Id, catalogCapo);
+			string? keyOverride = singleChart ? song.MetadataOverrides.GetValueOrDefault("key")?.FirstOrDefault() : null;
 			AccidentalPreference quickSpelling = TransposeChoice.GetSpelling(transposeOffset);
 			string cacheKey = System.Text.Json.JsonSerializer.Serialize(new
 			{
 				Book = database.Id, File = file.Id, file.ContentHash, file.ContentRevision, Profile = profile, Transpose = transpose,
-				setting.Spelling, quickSpelling,
-				BaseTranspose = transpose - transposeOffset, ChartKeyTranspose = chartKeyTranspose, SoundingKeyTranspose = soundingKeyTranspose,
+				setting.Spelling, quickSpelling, sourceOffset, keyOverride,
+				BaseTranspose = baseTranspose, QuickTranspose = transposeOffset, CatalogCapo = catalogCapo, sourceCapoBehavior, concertPitch,
 			});
 			RenderedSong? rendered = this.renderedSongs.Get(cacheKey);
 			if (rendered is null)
 			{
 				using Stream stream = await activeStore.OpenManagedAssetAsync(activeLocation, file.Id, cancellationToken).ConfigureAwait(false);
 				Document document = Document.Load(stream);
-				Key? declaredKey = Key.Find(document, DetectKey.MetadataOnly);
+				Key? declaredKey = Key.TryParse(keyOverride, out Key? catalogKey) ? catalogKey : Key.Find(document, DetectKey.MetadataOnly);
 				Key? key = declaredKey ?? Key.Find(document, DetectKey.FirstChord);
-				int effectiveKeyTranspose = declaredKey is null ? transpose : chartKeyTranspose;
-				int labelKeyTranspose = declaredKey is null ? transpose : soundingKeyTranspose;
+				int soundingTranspose = baseTranspose + transposeOffset;
+				int chartKeyTranspose = declaredKey is null ? transpose : useShapeKey || concertPitch
+					? transpose - (sourceOffset ?? PerformanceTranspose.GetSourceSoundingOffset(document, catalogCapo, sourceCapoBehavior)) : soundingTranspose;
+				int labelKeyTranspose = declaredKey is null ? transpose + (singleChart ? capoFret ?? 0 : 0)
+					: concertPitch ? chartKeyTranspose : soundingTranspose;
 				string? baseKey = null;
 				if (key is not null)
 				{
 					AccidentalPreference baseSpelling = PerformanceTranspose.ResolveSpelling(key, setting.Spelling);
 					AccidentalPreference chartSpelling = quickSpelling == AccidentalPreference.Default ? baseSpelling : quickSpelling;
-					document = PerformanceTranspose.Transform(document, key, transpose, effectiveKeyTranspose, chartSpelling);
+					document = PerformanceTranspose.Transform(document, key, transpose, chartKeyTranspose, chartSpelling);
 					baseKey = Chord.Parse(key.Name).Transpose(checked((sbyte)(labelKeyTranspose - transposeOffset)), baseSpelling).Name;
 				}
 
@@ -622,8 +663,19 @@ public sealed partial class BookApplicationSession
 			};
 		}
 
+		return result with { PerformanceDescription = DescribePerformance(preset, setting, entry, capoFret, instrument is not null || singleChart) };
+	}
+
+	internal static string? DescribePerformance(
+		PerformancePreset preset, SongInstrumentOptions setting, SetlistEntry? entry, int? capoFret, bool showSettings)
+	{
 		List<string> description = [];
-		if (instrument is not null)
+		if (preset != PerformancePreset.Song)
+		{
+			description.Add(preset.ToString());
+		}
+
+		if (showSettings)
 		{
 			int soundingTranspose = entry?.TransposeSemitones ?? setting.TransposeSemitones;
 			if (soundingTranspose != 0)
@@ -641,7 +693,7 @@ public sealed partial class BookApplicationSession
 			}
 		}
 
-		return result with { PerformanceDescription = description.Count == 0 ? null : string.Join(" · ", description) };
+		return description.Count == 0 ? null : string.Join(" · ", description);
 	}
 
 	internal static RevisionStamp NextRevision(RevisionStamp current, Guid deviceId, DateTimeOffset now) => new()
@@ -748,6 +800,22 @@ public sealed partial class BookApplicationSession
 	#endregion
 
 	#region Private Methods
+
+	private static string DescribeSongPerformance(SongPerformance settings)
+	{
+		List<string> parts = [];
+		if (settings.CapoFret is int fret)
+		{
+			parts.Add(fret == 0 ? "Concert chords" : $"Capo {fret}");
+		}
+
+		if (settings.TransposeSemitones != 0)
+		{
+			parts.Add(FormattableString.Invariant($"Transpose {settings.TransposeSemitones:+0;-0;0}"));
+		}
+
+		return string.Join(" · ", parts);
+	}
 
 	private static void SetSongDisplayOverride(ChordDatabase database, Guid songId, DisplayOverride? patch, Guid deviceId, DateTimeOffset now)
 	{
@@ -1001,7 +1069,8 @@ public sealed partial class BookApplicationSession
 			Tempo = string.Join(", ", GetCatalogColumnValues(song, "tempo", "tempos", "bpm")),
 			Capo = string.Join(", ", GetCatalogColumnValues(song, "capo")),
 			Tags = string.Join(", ", song.Tags.Where(tag => !string.IsNullOrWhiteSpace(tag))),
-			Instruments = this.GetInstrumentColumnText(song.Id),
+			Instruments = this.Database!.SchemaVersion == ChordDatabase.CurrentSchemaVersion
+				? DescribeSongPerformance(song.Performance) : this.GetInstrumentColumnText(song.Id),
 			AdditionalMetadata = additionalMetadata,
 			Indicators = song.IsArchived ? string.Join(" · ", parts) : sheetIndicators,
 		};

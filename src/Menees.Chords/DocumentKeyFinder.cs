@@ -11,9 +11,9 @@ internal static class DocumentKeyFinder
 {
 	#region Internal Methods
 
-	internal static Key? Find(Document document, DetectKey detectKey)
+	internal static Key? Find(IEntryContainer document, DetectKey detectKey, bool ignoreInvalidKeys = false)
 	{
-		Key? result = FindMetadataKey(document.Entries);
+		Key? result = FindMetadataKey(document.Entries, ignoreInvalidKeys);
 		if (result is null && detectKey != DetectKey.MetadataOnly)
 		{
 			IEnumerable<Chord> chords = GetChords(document.Entries).Where(chord => chord.Notation == Notation.Name);
@@ -42,7 +42,7 @@ internal static class DocumentKeyFinder
 
 	#region Private Methods
 
-	private static Key? FindMetadataKey(IReadOnlyList<Entry> entries)
+	private static Key? FindMetadataKey(IReadOnlyList<Entry> entries, bool ignoreInvalidKeys)
 	{
 		Key? result = null;
 		foreach (Entry entry in entries)
@@ -56,13 +56,18 @@ internal static class DocumentKeyFinder
 			MetadataEntry? keyMetadata = metadata.FirstOrDefault(IsKey);
 			if (keyMetadata is not null)
 			{
-				result = Key.Parse(keyMetadata.Argument);
-				break;
+				result = ignoreInvalidKeys
+					? (Key.TryParse(keyMetadata.Argument, out Key? key) ? key : null)
+					: Key.Parse(keyMetadata.Argument);
+				if (result is not null)
+				{
+					break;
+				}
 			}
 
 			if (entry is IEntryContainer container)
 			{
-				result = FindMetadataKey(container.Entries);
+				result = FindMetadataKey(container.Entries, ignoreInvalidKeys);
 				if (result is not null)
 				{
 					break;

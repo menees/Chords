@@ -518,6 +518,179 @@ public sealed class BookSyncCoordinatorTests
 	}
 
 	[TestMethod]
+	public async Task AssignmentConflictsKeepThisDevicesOptionsAndOtherSheetsStillSync()
+	{
+		CancellationToken token = this.TestContext.CancellationToken;
+		await this.InitializeAsync(token);
+		string original = await this.storeA.ReadDatabaseJsonAsync(this.bookA, token);
+		ChordDatabase database = DatabaseJson.Deserialize(original);
+		Guid song = database.Songs.Single().Id, acoustic = Guid.NewGuid(), bass = Guid.NewGuid();
+		database.SchemaVersion = ChordDatabase.LegacySchemaVersion;
+		database.InstrumentProfiles = [new() { Id = acoustic, Name = "Acoustic Guitar" }, new() { Id = bass, Name = "Bass Guitar" }];
+		await this.storeA.CommitMetadataAsync(this.bookA, original, database, token);
+		await this.SyncAsync(this.storeA, this.bookA, this.deviceA);
+		this.bookB = await this.DownloadAsync();
+
+		async Task<Guid> AddAssignmentsAsync(FileSystemBookStore store, BookLocation book, int transpose)
+		{
+			string expected = await store.ReadDatabaseJsonAsync(book, token);
+			ChordDatabase catalog = DatabaseJson.Deserialize(expected);
+			Guid bassAssignment = Guid.NewGuid();
+			catalog.SongInstrumentSettings.Add(new() { Id = Guid.NewGuid(), SongId = song, InstrumentProfileId = acoustic });
+			catalog.SongInstrumentSettings.Add(new() { Id = bassAssignment, SongId = song, InstrumentProfileId = bass, TransposeSemitones = transpose });
+			await store.CommitMetadataAsync(book, expected, catalog, token);
+			return bassAssignment;
+		}
+
+		Guid localBass = await AddAssignmentsAsync(this.storeA, this.bookA, 3);
+		Guid cloudBass = await AddAssignmentsAsync(this.storeB, this.bookB, 5);
+		using MemoryStream other = new(Encoding.UTF8.GetBytes("{title: Unrelated addition}\n[G]Other sheet\n"));
+		await BookImportService.ImportAsync(this.storeB, this.bookB, "other.cho", other, this.deviceB, token);
+		await this.SyncAsync(this.storeB, this.bookB, this.deviceB);
+
+		SongFile existing = (await this.ReadAsync(this.storeA, this.bookA)).SongFiles.Single();
+		string assetPath = Path.Combine(this.storeA.GetDirectory(this.bookA), existing.RelativePath);
+		using (FileStream held = File.Open(assetPath, FileMode.Open, FileAccess.Read, FileShare.None))
+		{
+			BookSyncPreview preview = await this.PreviewAsync();
+			preview.UploadCount.ShouldBe(0);
+			preview.DownloadCount.ShouldBe(1);
+			preview.ConflictDescriptions.Single().ShouldContain("Song “Original” · Bass Guitar — use this device.");
+			preview.Changes.ConsolidatedAssignments.Single().Instrument.ShouldBe("Acoustic Guitar");
+			(await this.SyncAsync(this.storeA, this.bookA, this.deviceA)).DownloadedSheets.ShouldBe(1);
+		}
+
+		ChordDatabase synced = await this.ReadAsync(this.storeA, this.bookA);
+		synced.Songs.ShouldContain(item => item.Title == "Unrelated addition");
+		synced.SongInstrumentSettings.Count.ShouldBe(2);
+		synced.SongInstrumentSettings.Single(setting => setting.Id == localBass).TransposeSemitones.ShouldBe(3);
+		synced.Tombstones.ShouldContain(deletion => deletion.EntityId == cloudBass && deletion.EntityType == nameof(SongInstrumentSetting));
+		(await this.PreviewAsync()).HasChanges.ShouldBeFalse();
+
+		await this.SyncAsync(this.storeB, this.bookB, this.deviceB);
+		(await this.storeB.ReadDatabaseJsonAsync(this.bookB, token)).ShouldBe(await this.cloud.ReadCatalogAsync(token));
+	}
+
+	[TestMethod]
+	[DataRow(false, false)]
+	[DataRow(true, false)]
+	[DataRow(true, true)]
+	public async Task AssignmentDeletionConflictsWithUnrelatedSheetTransfers(bool missingBaseline, bool publishChanges)
+	{
+		CancellationToken token = this.TestContext.CancellationToken;
+		await this.InitializeAsync(token);
+		string initial = await this.storeA.ReadDatabaseJsonAsync(this.bookA, token);
+		ChordDatabase initialCatalog = DatabaseJson.Deserialize(initial);
+		Guid song = initialCatalog.Songs.Single().Id, acoustic = Guid.NewGuid(), bass = Guid.NewGuid();
+		Guid acousticAssignment = Guid.NewGuid(), bassAssignment = Guid.NewGuid();
+		initialCatalog.SchemaVersion = ChordDatabase.LegacySchemaVersion;
+		initialCatalog.InstrumentProfiles = [new() { Id = acoustic, Name = "Acoustic Guitar" }, new() { Id = bass, Name = "Bass Guitar" }];
+		initialCatalog.SongInstrumentSettings =
+		[
+			new() { Id = acousticAssignment, SongId = song, InstrumentProfileId = acoustic },
+			new() { Id = bassAssignment, SongId = song, InstrumentProfileId = bass },
+		];
+		await this.storeA.CommitMetadataAsync(this.bookA, initial, initialCatalog, token);
+		await this.SyncAsync(this.storeA, this.bookA, this.deviceA);
+		this.bookB = await this.DownloadAsync();
+
+		await this.EditAssignmentsAsync(this.storeA, this.bookA, acousticAssignment, bassAssignment, 3);
+		await this.EditAssignmentsAsync(this.storeB, this.bookB, bassAssignment, acousticAssignment, 5);
+		using MemoryStream other = new(Encoding.UTF8.GetBytes("{title: Unrelated addition}\n[G]Other sheet\n"));
+		await BookImportService.ImportAsync(this.storeB, this.bookB, "other.cho", other, this.deviceB, token);
+		await this.SyncAsync(this.storeB, this.bookB, this.deviceB);
+
+		Guid syncingDevice = missingBaseline ? Guid.NewGuid() : this.deviceA;
+		string originalCloud = await this.cloud.ReadCatalogAsync(token);
+		int mutations = this.cloud.Mutations.Count;
+		if (publishChanges)
+		{
+			using MemoryStream outgoing = new(Encoding.UTF8.GetBytes("{title: Local addition}\n[D]Outgoing\n"));
+			await BookImportService.ImportAsync(this.storeA, this.bookA, "outgoing.cho", outgoing, syncingDevice, token);
+		}
+
+		BookSyncPreview preview = await this.PreviewAsync(syncingDevice);
+		if (missingBaseline)
+		{
+			preview.DeferredConflictCount.ShouldBe(2);
+			preview.ConflictDescriptions.ShouldContain(line => line.Contains("Acoustic Guitar — skipped this assignment", StringComparison.Ordinal));
+			preview.ConflictDescriptions.ShouldContain(line => line.Contains("Bass Guitar — skipped this assignment", StringComparison.Ordinal));
+			preview.Changes.UploadedInstruments.ShouldBeEmpty();
+			preview.Changes.DownloadedInstruments.ShouldBeEmpty();
+			preview.DownloadCount.ShouldBe(1);
+			preview.UploadCount.ShouldBe(publishChanges ? 1 : 0);
+			if (publishChanges)
+			{
+				this.cloud.AfterMutation = action =>
+				{
+					if (action == "Replace:database.json")
+					{
+						throw new OperationCanceledException();
+					}
+				};
+				await Should.ThrowAsync<OperationCanceledException>(() => this.SyncAsync(this.storeA, this.bookA, syncingDevice));
+				this.cloud.AfterMutation = null;
+				BookSyncPreview pending = await this.PreviewAsync(syncingDevice);
+				pending.IsResuming.ShouldBeTrue();
+				pending.ConflictDescriptions.ShouldBe(preview.ConflictDescriptions);
+				mutations = this.cloud.Mutations.Count;
+			}
+
+			(await this.SyncAsync(this.storeA, this.bookA, syncingDevice)).DownloadedSheets.ShouldBe(1);
+			this.cloud.Mutations.Count.ShouldBe(mutations);
+			ChordDatabase local = await this.ReadAsync(this.storeA, this.bookA);
+			local.Songs.ShouldContain(item => item.Title == "Unrelated addition");
+			SongFile incoming = local.SongFiles.Single(file => file.SongId == local.Songs.Single(item => item.Title == "Unrelated addition").Id);
+			(await this.TextAsync(this.storeA, this.bookA, incoming.Id)).ShouldContain("[G]Other sheet");
+			local.SongInstrumentSettings.Single().Id.ShouldBe(bassAssignment);
+			local.SongInstrumentSettings.Single().TransposeSemitones.ShouldBe(3);
+			local.Tombstones.Single().EntityId.ShouldBe(acousticAssignment);
+			string cloudJson = await this.cloud.ReadCatalogAsync(token);
+			ChordDatabase cloud = DatabaseJson.Deserialize(cloudJson);
+			cloud.SongInstrumentSettings.Single().Id.ShouldBe(acousticAssignment);
+			cloud.SongInstrumentSettings.Single().TransposeSemitones.ShouldBe(5);
+			cloud.Tombstones.Single().EntityId.ShouldBe(bassAssignment);
+			if (publishChanges)
+			{
+				cloud.Songs.ShouldContain(item => item.Title == "Local addition");
+			}
+			else
+			{
+				cloudJson.ShouldBe(originalCloud);
+			}
+
+			await this.VerifyDeferredAssignmentRetryAsync(syncingDevice, cloudJson, mutations);
+			return;
+		}
+
+		preview.ConflictDescriptions.Count.ShouldBe(2);
+		preview.ConflictDescriptions.ShouldContain(line => line.Contains("Acoustic Guitar — kept this device’s removal", StringComparison.Ordinal));
+		preview.ConflictDescriptions.ShouldContain(line => line.Contains("Bass Guitar — kept this device’s edited assignment", StringComparison.Ordinal));
+		preview.Changes.ConsolidatedAssignments.ShouldBeEmpty();
+		preview.UploadCount.ShouldBe(0);
+		preview.DownloadCount.ShouldBe(1);
+
+		SongFile existing = (await this.ReadAsync(this.storeA, this.bookA)).SongFiles.Single();
+		string existingPath = Path.Combine(this.storeA.GetDirectory(this.bookA), existing.RelativePath);
+		using (FileStream held = File.Open(existingPath, FileMode.Open, FileAccess.Read, FileShare.None))
+		{
+			(await this.SyncAsync(this.storeA, this.bookA, this.deviceA)).DownloadedSheets.ShouldBe(1);
+		}
+
+		ChordDatabase synced = await this.ReadAsync(this.storeA, this.bookA);
+		synced.Songs.ShouldContain(item => item.Title == "Unrelated addition");
+		SongInstrumentSetting kept = synced.SongInstrumentSettings.Single();
+		kept.InstrumentProfileId.ShouldBe(bass);
+		kept.TransposeSemitones.ShouldBe(3);
+		kept.Id.ShouldNotBe(bassAssignment);
+		synced.Tombstones.Select(deletion => deletion.EntityId).Order().ShouldBe(new[] { acousticAssignment, bassAssignment }.Order());
+		(await this.PreviewAsync()).HasChanges.ShouldBeFalse();
+
+		await this.SyncAsync(this.storeB, this.bookB, this.deviceB);
+		(await this.storeB.ReadDatabaseJsonAsync(this.bookB, token)).ShouldBe(await this.cloud.ReadCatalogAsync(token));
+	}
+
+	[TestMethod]
 	public async Task CorruptLocalBytesPreventAllCloudMutation()
 	{
 		await this.InitializeAsync(this.TestContext.CancellationToken);
@@ -1097,11 +1270,36 @@ public sealed class BookSyncCoordinatorTests
 			Path.Combine(this.root, "download-stage"),
 			cancellationToken: this.TestContext.CancellationToken);
 
-	private async Task<BookSyncPreview> PreviewAsync()
+	private async Task EditAssignmentsAsync(FileSystemBookStore store, BookLocation book, Guid removed, Guid edited, int transpose)
+	{
+		CancellationToken token = this.TestContext.CancellationToken;
+		string expected = await store.ReadDatabaseJsonAsync(book, token);
+		ChordDatabase catalog = DatabaseJson.Deserialize(expected);
+		catalog.SongInstrumentSettings.RemoveAll(setting => setting.Id == removed);
+		catalog.Tombstones.Add(new() { EntityType = nameof(SongInstrumentSetting), EntityId = removed });
+		catalog.SongInstrumentSettings.Single(setting => setting.Id == edited).TransposeSemitones = transpose;
+		await store.CommitMetadataAsync(book, expected, catalog, token);
+	}
+
+	private async Task VerifyDeferredAssignmentRetryAsync(Guid syncingDevice, string cloudJson, int mutations)
+	{
+		CancellationToken token = this.TestContext.CancellationToken;
+		BookSyncPreview retry = await this.PreviewAsync(syncingDevice);
+		retry.HasChanges.ShouldBeFalse();
+		retry.DeferredConflictCount.ShouldBe(2);
+		string localBeforeRetry = await this.storeA.ReadDatabaseJsonAsync(this.bookA, token);
+		await this.SyncAsync(this.storeA, this.bookA, syncingDevice);
+		(await this.storeA.ReadDatabaseJsonAsync(this.bookA, token)).ShouldBe(localBeforeRetry);
+		(await this.cloud.ReadCatalogAsync(token)).ShouldBe(cloudJson);
+		this.cloud.Mutations.Count.ShouldBe(mutations);
+	}
+
+	private async Task<BookSyncPreview> PreviewAsync(Guid? device = null)
 	{
 		CancellationToken token = this.TestContext.CancellationToken;
 		ChordDatabase database = await this.ReadAsync(this.storeA, this.bookA);
-		using ReplicaStateLease lease = this.States(this.deviceA).Acquire(new(database.Id, this.deviceA, this.cloud.Identity));
+		Guid deviceId = device ?? this.deviceA;
+		using ReplicaStateLease lease = this.States(deviceId).Acquire(new(database.Id, deviceId, this.cloud.Identity));
 		return await BookSyncCoordinator.PreviewAsync(
 			this.storeA, this.bookA, this.cloud, lease, SyncDirection.TwoWay, Guid.Empty, token);
 	}

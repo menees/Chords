@@ -38,7 +38,9 @@ internal static class NativeSongMetadataSmoke
 		Check(owner.FindByName<FluentIconButton>("TagSetlistSongsButton") is null, "Setlist Tags button remains");
 		await Task.Delay(100);
 		var editButton = owner.FindByName<FluentIconButton>("EditSetlistButton");
-		Check(Math.Abs(selectButton.X - editButton.X - editButton.Width - 8) < 1, "Hidden toolbar actions leave gaps");
+		var duplicateButton = owner.FindByName<FluentIconButton>("DuplicateSetlistButton");
+		Check(duplicateButton.IsVisible && Math.Abs(duplicateButton.X - editButton.X - editButton.Width - 8) < 1
+			&& Math.Abs(selectButton.X - duplicateButton.X - duplicateButton.Width - 8) < 1, "Unexpected setlist toolbar spacing");
 		await CaptureAsync(owner, "setlist-select-songs-toolbar.png");
 		owner.FindByName<Microsoft.Maui.Controls.SearchBar>("SongSearch").Text = "No matching titles";
 		((IButtonController)selectButton).SendClicked();
@@ -143,23 +145,12 @@ internal static class NativeSongMetadataSmoke
 
 		SongFilesPage sheets = new(songId, session, null!);
 		await owner.Navigation.PushAsync(sheets, false);
-		var duplicate = sheets.FindByName<FluentIconSplitButton>("copy");
 		var files = sheets.FindByName<Microsoft.Maui.Controls.CollectionView>("files");
-		Check(!duplicate.IsEnabled, "Duplicate is enabled without a sheet selection");
-		files.SelectedItem = ((IEnumerable<SongFileRow>)files.ItemsSource).Single(row => row.Id == sourceId);
-		Check(duplicate.IsEnabled, "Duplicate is disabled for a selected sheet");
-		var duplicatePeer = FrameworkElementAutomationPeer.CreatePeerForElement((SplitButton)duplicate.Handler!.PlatformView!);
-		((IInvokeProvider)duplicatePeer.GetPattern(PatternInterface.Invoke)).Invoke();
-		await WaitAsync(() => files.SelectedItem is SongFileRow row && row.Id != sourceId && duplicate.IsEnabled);
-		SongFileRow copy = (SongFileRow)files.SelectedItem!;
-		Check(copy.Name.StartsWith("Copy of ") && !copy.IsArchived && copy.CanEdit, "Duplicate is not an editable independent sheet");
-		Check(session.GetSongFiles(songId).Single(file => file.IsDefault).Id == sourceId, "Duplicate changed the default sheet");
-		await CaptureAsync(sheets, "duplicate-sheet.png");
+		Check(files.ItemsSource.Cast<SongFileRow>().Single().Id == sourceId, "Manage Sheets did not show the active chart.");
+		Check(sheets.FindByName<FluentIconSplitButton>("copy") is null, "Manage Sheets still offers multiple active sheets.");
 		typeof(SongFilesPage).GetMethod("HandleClose", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(sheets, [null, EventArgs.Empty]);
-		Check(await sheets.Completion, "Duplicate did not report a changed sheet list");
-		await session.SetSongFileArchivedAsync(songId, copy.Id, true);
-		await session.DeleteArchivedSongFileAsync(songId, copy.Id);
-		Program.Trace("Song Details preserved the draft; Duplicate Sheet selected an editable copy and retained the default");
+		Check(!await sheets.Completion, "Viewing Manage Sheets changed the song.");
+		Program.Trace("Song Details preserved the draft and Manage Sheets showed one chart.");
 	}
 
 	internal static async Task RunAsync(MainPage owner, BookSession session)
@@ -531,7 +522,7 @@ internal static class NativeSongMetadataSmoke
 			}
 
 			((IButtonController)editor.FindByName<FluentIconButton>("saveButton")).SendClicked();
-			await WaitAsync(() => (bool)Field(page, "viewerReady")! && page.FindByName<Microsoft.Maui.Controls.Label>("PerformanceTitle").Text == title);
+			await WaitAsync(() => (bool)Field(page, "viewerReady")! && page.FindByName<Microsoft.Maui.Controls.Label>("PerformanceTitle").Text == title + " · Capo 2");
 			Guid song = editor.SavedSongId!.Value;
 			Check(session.SearchRecentSongs(null, false).First().Id == song, "The newly saved song did not lead Recent");
 			Check((await session.GetSongEditAsync(song)).Text == source, "Save changed the authored source");
@@ -576,7 +567,8 @@ internal static class NativeSongMetadataSmoke
 		foreach (bool longNames in new[] { false, true })
 		{
 			var settings = await OpenAppEditorOptionsAsync(owner);
-			var choice = Elements(settings).OfType<Microsoft.Maui.Controls.CheckBox>().Single();
+			var choice = Elements(settings).OfType<Microsoft.Maui.Controls.CheckBox>()
+				.Single(box => SemanticProperties.GetDescription(box) == "Use Long ChordPro Directive Names");
 			choice.IsChecked = longNames;
 			((IButtonController)Elements(settings).OfType<FluentIconButton>().Single(button => button.Description == "Save")).SendClicked();
 			await CloseOptionsMenuAsync(owner);

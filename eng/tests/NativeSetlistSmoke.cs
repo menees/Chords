@@ -14,23 +14,40 @@ using NativeElement = Microsoft.UI.Xaml.FrameworkElement;
 
 namespace SetlistSmoke;
 
+internal enum AcceptancePhase { Browser, Setlists, Editor, Sync }
+
 internal static class Program
 {
 	private static readonly object ReportLock = new();
-	private static readonly string TracePath = Path.Combine(AppContext.BaseDirectory, "trace.txt");
+	internal static AcceptancePhase? Phase { get; } =
+		Enum.TryParse(Environment.GetEnvironmentVariable("CHORDBOOK_SMOKE_PHASE"), out AcceptancePhase phase) && Enum.IsDefined(phase) ? phase : null;
+	internal static string ReportDirectory { get; } = Phase is AcceptancePhase selected
+		? Path.Combine(AppContext.BaseDirectory, selected.ToString()) : AppContext.BaseDirectory;
+	private static readonly string TracePath = Path.Combine(ReportDirectory, "trace.txt");
 	internal static bool BrowseBenchmark { get; } = Environment.GetCommandLineArgs().Contains("--browse-benchmark", StringComparer.Ordinal);
+	internal static bool SongBrowserOnly { get; } = Environment.GetCommandLineArgs().Contains("--song-browser", StringComparer.Ordinal);
 	internal static bool DisplaySettingsOnly { get; } = Environment.GetCommandLineArgs().Contains("--display-settings", StringComparer.Ordinal);
+	internal static bool SyncReportOnly { get; } = Environment.GetCommandLineArgs().Contains("--sync-report", StringComparer.Ordinal);
+	internal static bool CaptureScreenshots { get; } = BrowseBenchmark || SongBrowserOnly || DisplaySettingsOnly || SyncReportOnly
+		|| Environment.GetEnvironmentVariable("CHORDBOOK_SMOKE_CAPTURE_SCREENSHOTS") == "1";
 
 	[STAThread]
 	static void Main()
 	{
-		Trace(BrowseBenchmark ? "Starting the browsing benchmark" : "Starting the native setlist fixture");
+		Directory.CreateDirectory(ReportDirectory);
+		Trace(Phase.HasValue ? $"Starting the {Phase} acceptance phase"
+			: BrowseBenchmark ? "Starting the browsing benchmark" : "Starting the native setlist fixture");
 		AppDomain.CurrentDomain.UnhandledException += (_, args) => Fail(args.ExceptionObject.ToString()!);
 		_ = Task.Run(async () =>
 		{
 			await Task.Delay(TimeSpan.FromMinutes(BrowseBenchmark ? 5 : 2.5));
 			try { Fail("The Windows fixture timed out. The last completed startup or measurement step is below."); }
-			finally { Environment.Exit(2); }
+			finally
+			{
+				// A native UI hang can also block managed shutdown.
+				using var process = System.Diagnostics.Process.GetCurrentProcess();
+				process.Kill();
+			}
 		});
 		WinRT.ComWrappersSupport.InitializeComWrappers();
 		Microsoft.UI.Xaml.Application.Start(_ =>
@@ -44,7 +61,7 @@ internal static class Program
 
 	internal static void Result(string value)
 	{
-		lock (ReportLock) File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "result.txt"), value);
+		lock (ReportLock) File.WriteAllText(Path.Combine(ReportDirectory, "result.txt"), value);
 	}
 
 	internal static void Fail(string message) => Result(message + "\r\n\r\n" + ReadTrace());
@@ -71,7 +88,7 @@ public sealed partial class SmokeWindowsApp : Microsoft.Maui.MauiWinUIApplicatio
 	{
 		string profile = Program.BrowseBenchmark
 			? Directory.CreateTempSubdirectory("ChordBookBenchmarkWebView-").FullName
-			: Path.Combine(AppContext.BaseDirectory, "LocalProfile");
+			: Path.Combine(Program.ReportDirectory, "LocalProfile");
 		WindowsWebViewProfile.Configure(profile);
 		this.InitializeComponent();
 		this.UnhandledException += (_, args) => { Program.Fail(args.Exception.ToString()); args.Handled = true; this.Exit(); };
@@ -133,14 +150,17 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 			return;
 		}
 
-		if (!Program.DisplaySettingsOnly)
+		if (Program.SongBrowserOnly || Program.Phase == AcceptancePhase.Browser)
 		{
 			await NativeSongBrowserSmoke.VerifyColdViewerAsync(window);
-			await NativeBookStartupSmoke.RunAsync(window);
+			if (Program.Phase == AcceptancePhase.Browser) await NativeBookStartupSmoke.RunAsync(window);
 			await NativeSongBrowserSmoke.RunAsync(window);
+			Program.Result("PASS: Native browser position after edit, Recent promotion, separate arrangements, and text and PDF preview.");
+			return;
 		}
+
 		Program.Trace("Create synthetic book");
-		string root = Path.Combine(AppContext.BaseDirectory, "DisposableBooks");
+		string root = Path.Combine(Program.ReportDirectory, "DisposableBooks");
 		using FileSystemBookStore store = new(root);
 		Guid device = Guid.NewGuid();
 		BookLocation location = await store.CreateBookAsync("Disposable setlist acceptance", device);
@@ -155,15 +175,33 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 		dated.Value.Date = new DateOnly(2026, 11, 7);
 		await app.SaveSetlistEditAsync(dated, device);
 		using BookSession session = new(app, device);
-		Guid acoustic = await session.Instruments.SaveProfileAsync(null, "Acoustic Guitar", device);
-		Guid electric = await session.Instruments.SaveProfileAsync(null, "Electric Guitar", device);
-		foreach (Guid instrument in new[] { acoustic, electric })
+		if (Program.SyncReportOnly || Program.Phase == AcceptancePhase.Sync)
 		{
-			await session.Instruments.SaveSongSettingsAsync(session.Instruments.GetSongSettings(zulu, instrument), new(), device);
+			// The legacy conflict fixture still exercises older catalogs.
+			string previous = await store.ReadDatabaseJsonAsync(location);
+			ChordDatabase legacy = DatabaseJson.Deserialize(previous);
+			legacy.SchemaVersion = ChordDatabase.LegacySchemaVersion;
+			await store.CommitMetadataAsync(location, previous, legacy);
+			await app.ReloadAsync();
+			var instruments = new InstrumentSettingsService(app);
+			await instruments.SaveProfileAsync(null, "Acoustic Guitar", device);
+			await instruments.SaveProfileAsync(null, "Electric Guitar", device);
+		}
+		else
+		{
+			Song song = app.Database!.Songs.Single(item => item.Id == zulu);
+			await app.SaveSongPerformanceAsync(app.Database.Id, song.Id, song.Revision.Revision, new() { CapoFret = 2 }, device);
 		}
 		typeof(BookSession).GetField("store", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(session, store);
 		typeof(BookSession).GetField("location", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(session, location);
 		typeof(BookSession).GetProperty("DirectoryPath")!.SetValue(session, store.GetDirectory(location));
+		if (Program.SyncReportOnly || Program.Phase == AcceptancePhase.Sync)
+		{
+			await NativeOutputEditorSmoke.RunAsync(window, session, store, location);
+			Program.Result("PASS: Native output scrolling and shared cloud sync report.");
+			return;
+		}
+
 		using SilentMetronome metronome = new();
 		MainPage page = new(session, new NoPicker(), metronome);
 		NavigationPage.SetHasNavigationBar(page, false);
@@ -171,15 +209,28 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 		NativeKeyboardSmoke.Attach(navigation);
 		window.Page = navigation;
 		await WaitAsync(() => page.FindByName<Label>("Status").Text.StartsWith("Ready"));
+		if (Program.Phase == AcceptancePhase.Editor)
+		{
+			await NativeMetadataImportSmoke.RunAsync(page);
+			await NativeSongMetadataSmoke.RunAsync(page, session);
+			await NativeSongMetadataSmoke.RunBulkTagsAsync(page, session);
+			await NativeImportReviewSmoke.RunAsync(page, session);
+			await NativeSongMetadataSmoke.RunNewSongAsync(page, session);
+			await NativeFileOpeningSmoke.RunAsync(page, session, app, store, location);
+			Program.Result("PASS: Native metadata and source editing, bulk tags, import review, New Song, and file activation.");
+			return;
+		}
+
 		await VerifyOneDriveToolbarAsync(page, store, location);
 		await VerifyOptionsGroupsAsync(page, session, app, store, location);
 		if (Program.DisplaySettingsOnly)
 		{
+			await VerifyPerformanceSettingsAsync(page, session, zulu);
+			await VerifySheetActionsAsync(page, session, app, alpha);
 			await VerifySongColumnsAsync(page, session, store, location, list);
 			await VerifyDeviceDisplayAsync(page, session, app, store, location, zulu);
-			await VerifyInstrumentSettingsAsync(page, session, list, zulu);
-			await VerifySheetActionsAsync(page, session, app, alpha);
-			Program.Result("PASS: OneDrive toolbar, flat Options, App and Editor defaults, song columns, display and instrument scopes, sheet copying and File Explorer.");
+			await VerifyNotationAvailabilityAsync(page, session, app, store, location, zulu);
+			Program.Result("PASS: OneDrive toolbar, flat Options, App and Editor defaults, song columns, display and song performance settings, Manage Sheets and file reveal path.");
 			return;
 		}
 
@@ -229,22 +280,14 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 		var transpose = page.FindByName<TransposePicker>("QuickTranspose");
 		transpose.Offset = 9;
 		await WaitAsync(() => (bool)Field(page, "viewerReady")!);
-		var selector = page.FindByName<InstrumentSelector>("QuickInstrument");
-		var instrumentMenu = ((FluentIconSplitButton)selector.Content).MenuItems;
-		Check(instrumentMenu.Any(choice => choice.Text == "Instrument Settings"), "Instrument menu omitted its settings action");
-		foreach ((Guid id, string name, int offset) in new[] { (electric, "Electric Guitar", 0), (acoustic, "Acoustic Guitar", 9) })
-		{
-			instrumentMenu.Single(choice => choice.Text == name).Invoke();
-			await WaitAsync(() => (bool)Field(page, "viewerReady")!);
-			Check(selector.SelectedId == id && transpose.Offset == offset, "Quick transpose leaked between instruments");
-		}
+		Check(page.FindByName<VisualElement>("QuickInstrument") is null, "The old instrument selector remains.");
 		Click(page, "NextSongButton");
 		await WaitAsync(() => (bool)Field(page, "viewerReady")!);
 		Check(transpose.Offset == 0, "Quick transpose leaked to the next song");
 		Click(page, "PreviousSongButton");
 		await WaitAsync(() => (bool)Field(page, "viewerReady")!);
 		Check(transpose.Offset == 9, "Returning to the song lost its quick transpose");
-		Program.Trace("Quick transpose scopes and restores the song and instrument offsets");
+		Program.Trace("Quick transpose scopes and restores the song and setlist offsets");
 		await viewer.CoreWebView2.ExecuteScriptAsync("document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowLeft',altKey:true,bubbles:true,cancelable:true}))");
 		await WaitAsync(() => !page.FindByName<Grid>("PerformanceSurface").IsVisible && page.FindByName<Grid>("SetlistDetail").IsVisible);
 		await WaitAsync(() => NativeKeyboardSmoke.HasBackTargetFocus(page));
@@ -257,6 +300,7 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 		Click(page, "EditSetlistButton");
 		await WaitAsync(() => page.FindByName<FluentIconButton>("EditSetlistButton").Description == "Save");
 		Check(page.FindByName<FluentIconButton>("SetlistEditorBackButton").IsVisible, "Editor Back missing");
+		Check(!page.FindByName<FluentIconButton>("DuplicateSetlistButton").IsVisible, "Duplicate was available during draft editing");
 		Check(!page.FindByName<FluentIconButton>("ManagementBackButton").IsVisible, "Duplicate Back");
 		Check(!page.FindByName<Grid>("ManagementBookToolbar").IsVisible, "Book toolbar must not bypass editor");
 		var rows = (ObservableCollection<SetlistEntryRow>)page.FindByName<CollectionView>("SetlistEntries").ItemsSource;
@@ -269,12 +313,22 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 		Check(rows.Select(row => row.EntryId).SequenceEqual(new[] { original[1], original[2], original[0] }), "Sort lost repeated occurrence ordering");
 		await WaitAsync(() => Descendants((NativeElement)page.Handler!.PlatformView!).OfType<Microsoft.UI.Xaml.Controls.TextBlock>()
 			.Count(t => t.Text == "Zulu" && t.ActualWidth > 0) >= 2);
+		var preset = page.FindByName<Picker>("SetlistPreset");
+		Check(preset.IsVisible && preset.SelectedItem as string == "Use Song Settings", "Setlist preset was missing.");
+		preset.SelectedItem = "Bass";
+		Check(((SetlistEdit)Field(page, "setlistEdit")!).Value.PerformancePreset == PerformancePreset.Bass, "Bass was not staged.");
+		Check(await store.ReadDatabaseJsonAsync(location) == initial, "Changing the preset wrote before Save.");
 		await CaptureAsync(page, "setlist-editor.png");
 		Click(page, "EditSetlistButton");
 		await WaitAsync(() => !Busy(page) && page.FindByName<FluentIconButton>("EditSetlistButton").Description == "Edit");
 		Check(page.FindByName<Grid>("SetlistDetail").IsVisible, "Save left current setlist");
 		string saved = await store.ReadDatabaseJsonAsync(location);
 		Check(saved != initial, "Save did not persist sorting");
+		Check(DatabaseJson.Deserialize(saved).Setlists.Single().PerformancePreset == PerformancePreset.Bass, "Bass did not persist.");
+		var single = await session.GetPresentationAsync(zulu);
+		var bassView = await session.GetPresentationAsync(zulu, list, original[0]);
+		Check(single.Title.Contains("Capo 2") && bassView.Title.EndsWith("Bass") && single.OriginalKey == bassView.OriginalKey,
+			"Setlist Bass changed the sounding key or the saved song settings.");
 		Program.Trace("Sort and Save passed; verify discard and selection return");
 		Click(page, "EditSetlistButton");
 		await WaitAsync(() => !Busy(page));
@@ -334,273 +388,100 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 		Click(page, "EditSetlistButton");
 		await WaitAsync(() => !Busy(page) && page.FindByName<FluentIconButton>("EditSetlistButton").Description == "Edit");
 		Check(DatabaseJson.Deserialize(await store.ReadDatabaseJsonAsync(location)).Setlists.Single().Name == "Retained after failure", "Save retry failed");
-		window.Width = 800;
-		await Task.Delay(150);
-		await CaptureAsync(page, "setlist-detail-narrow.png");
+		Program.Trace("Setlist save retry passed");
+		await VerifyDuplicateSetlistAsync(page, session, store, location);
+		if (Program.CaptureScreenshots)
+		{
+			window.Width = 800;
+			await Task.Delay(150);
+			await CaptureAsync(page, "setlist-detail-narrow.png");
+		}
 		await NativeViewSortSmoke.RunAsync(page, session, app, store, location);
-		await NativeMetadataImportSmoke.RunAsync(page);
-		await NativeSongMetadataSmoke.RunAsync(page, session);
-		await NativeSongMetadataSmoke.RunBulkTagsAsync(page, session);
-		await NativeImportReviewSmoke.RunAsync(page, session);
-		await NativeSongMetadataSmoke.RunNewSongAsync(page, session);
-		await NativeFileOpeningSmoke.RunAsync(page, session, app, store, location);
-		await NativeOutputEditorSmoke.RunAsync(window, session);
-		Program.Result("PASS: Paired metadata import/export icons, New/Edit Song setlist Save/Cancel/Discard, New Song, directive export, Clean/Undo, Recent/opening and native filter clear; onscreen song and setlist jumps, filtered/tab-specific labels and group navigation; wide and compact song columns, empty filtered columns, setlist overview/detail columns and partial durations; filtered/grouped/flat Select All and Unselect All, batched 721-song selection, narrow toolbar and setlist-addition selection; setlist Select Songs, compact toolbar, Tags column and selection Edit Tags union/add/remove/clear-all, cancel/no source changes and exclusion search; mixed import review failure categories/named errors/valid Apply; grouped/flat browser row preservation after actual text Save/Back and stale-search cancellation; legacy-source startup/recent books, file activation/opening, metadata directive review, view date sorting, output auto-scroll and production setlist Sort/Save, stable repeated entries, no writes before Save, editor Back, Keep Editing, staged song addition, song-selection cancel, Discard, unchanged Back and failed-save/retry all passed on a disposable book.");
+		Program.Result("PASS: Native Options, display scopes and song columns, tab filters, performance navigation, setlist editing, duplication, save retry, and view date sorting.");
+	}
+
+	private static async Task VerifyDuplicateSetlistAsync(MainPage page, BookSession session, FileSystemBookStore store, BookLocation location)
+	{
+		Program.Trace("Verify Duplicate Setlist, cancellation and independent copy");
+		var duplicate = page.FindByName<FluentIconButton>("DuplicateSetlistButton");
+		Check(duplicate.IsVisible && duplicate.IsEnabled && duplicate.Icon == "Copy", "Duplicate Setlist missing from detail");
+		string before = await store.ReadDatabaseJsonAsync(location);
+		Setlist original = session.Database!.Setlists.Single();
+		Click(page, "DuplicateSetlistButton");
+		await ChooseAsync(page, "Cancel");
+		await WaitAsync(() => !Busy(page));
+		Check(await store.ReadDatabaseJsonAsync(location) == before, "Cancel wrote to the catalog");
+		Click(page, "DuplicateSetlistButton");
+		var root = (NativeElement)page.Handler!.PlatformView!;
+		Microsoft.UI.Xaml.Controls.TextBox? input = null;
+		await WaitAsync(() =>
+		{
+			input = VisualTreeHelper.GetOpenPopupsForXamlRoot(root.XamlRoot).SelectMany(p => Descendants(p.Child))
+				.OfType<Microsoft.UI.Xaml.Controls.TextBox>().SingleOrDefault();
+			return input is { ActualWidth: > 0 };
+		});
+		Check(input!.Text == "Copy of " + original.Name, "Missing suggested copy name");
+		input.Text = "Practice Bass";
+		await ChooseAsync(page, "Duplicate");
+		await WaitAsync(() => !Busy(page) && page.FindByName<Label>("SetlistDetailName").Text == "Practice Bass");
+		Setlist copy = session.Database.Setlists.Single(item => item.Id != original.Id);
+		Check(copy.PerformancePreset == PerformancePreset.Bass && copy.Date == original.Date && copy.Name == "Practice Bass",
+			"Duplicate did not preserve the performance preset or date");
+		Check(copy.Entries.Select(item => item.SongId).SequenceEqual(original.Entries.Select(item => item.SongId))
+			&& !copy.Entries.Select(item => item.Id).Intersect(original.Entries.Select(item => item.Id)).Any(),
+			"Duplicate changed the order or reused occurrence identities");
+		Check(((SetlistRow)Field(page, "currentSetlist")!).Id == copy.Id, "Duplicate did not open the new setlist");
+		await CaptureAsync(page, "duplicate-setlist.png");
+		Program.Trace("Duplicate Setlist opened the new list with the expected date, preset and repeated songs");
 	}
 
 	private static async Task VerifySheetActionsAsync(MainPage owner, BookSession session, BookApplicationSession app, Guid destination)
 	{
-		Program.Trace("Verify the Copy split button, Compare Sheets icon, and File Explorer");
-		Guid source = await app.CreateSongAsync("Alpha", (string[])["Synthetic Artist"], [], "{key: E}\n[E]An alternate sheet", session.DeviceId);
-		SongFileCatalogItem file = session.GetSongFiles(source).Single();
-		await session.RenameSongFileAsync(source, file.Id, "Alpha, Café (alternate)");
-		file = session.GetSongFiles(source).Single();
-		Guid existingDefault = session.GetSongFiles(destination).Single(sheet => sheet.IsDefault).Id;
-		SongFilesPage sheets = new(source, session, new WindowsPicker());
+		SongFileCatalogItem file = session.GetSongFiles(destination).Single();
+		var picker = new NoPicker();
+		SongFilesPage sheets = new(destination, session, picker);
 		await owner.Navigation.PushAsync(sheets, false);
+		Check(sheets.Title == "Manage Sheet" && sheets.FindByName<Label>("heading").Text.EndsWith(" — Manage Sheet", StringComparison.Ordinal),
+			"Sheet management title was missing");
 		var files = sheets.FindByName<CollectionView>("files");
-		var copy = sheets.FindByName<FluentIconSplitButton>("copy");
 		var compare = sheets.FindByName<FluentIconButton>("compare");
 		var reveal = sheets.FindByName<FluentIconButton>("reveal");
-		var actions = sheets.FindByName<Microsoft.Maui.Controls.FlexLayout>("actions");
-		Check(!copy.IsEnabled && !reveal.IsEnabled && !compare.IsEnabled, "Sheet actions were enabled without a selection or with only one sheet");
+		Check(!reveal.IsEnabled && !compare.IsVisible, "Sheet actions were available without a selection or with only one sheet");
 		files.SelectedItem = ((IEnumerable<SongFileRow>)files.ItemsSource).Single();
-		Check(copy.IsEnabled && reveal.IsEnabled && reveal.Icon == "FolderOpen"
-			&& reveal.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.Button { Content: Microsoft.UI.Xaml.Controls.PathIcon },
-			"Sheet actions or the native FolderOpen icon were unavailable");
-		Check(compare.Icon == "ItemCompare" && !compare.IsEnabled
-			&& compare.Handler?.PlatformView is Microsoft.UI.Xaml.Controls.Button { Content: Microsoft.UI.Xaml.Controls.PathIcon },
-			"Compare Sheets did not render ItemCompare or was enabled with one sheet");
-		var nativeCopy = (Microsoft.UI.Xaml.Controls.SplitButton)copy.Handler!.PlatformView!;
-		var menu = (Microsoft.UI.Xaml.Controls.MenuFlyout)nativeCopy.Flyout;
-		var copyPeer = FrameworkElementAutomationPeer.CreatePeerForElement(nativeCopy);
-		Check(menu.Items.OfType<Microsoft.UI.Xaml.Controls.MenuFlyoutItem>().Select(item => item.Text)
-			.SequenceEqual((string[])["Duplicate Sheet", "Copy To Another Song…"]), "The Copy dropdown was missing a requested action");
-
-		async Task InvokeMenuAsync(string text)
-		{
-			((IExpandCollapseProvider)copyPeer.GetPattern(PatternInterface.ExpandCollapse)).Expand();
-			var command = menu.Items.OfType<Microsoft.UI.Xaml.Controls.MenuFlyoutItem>().Single(item => item.Text == text);
-			await WaitAsync(() => menu.IsOpen && command.ActualWidth > 0);
-			var peer = FrameworkElementAutomationPeer.CreatePeerForElement(command);
-			((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke();
-		}
-
-		((IInvokeProvider)copyPeer.GetPattern(PatternInterface.Invoke)).Invoke();
-		await WaitAsync(() => actions.IsEnabled && session.GetSongFiles(source).Count == 2);
-		Check(files.SelectedItem is SongFileRow duplicate && duplicate.Id != file.Id, "The primary Copy action did not select a duplicate");
-		files.SelectedItem = null;
-		Check(compare.IsEnabled, "Two sheets did not allow compare without a selection");
-		((IButtonController)compare).SendClicked();
-		await WaitAsync(() => owner.Navigation.NavigationStack.Last() is ContentPage { Title: "Compare Sheets" } comparison
-			&& ((ScreenHeader)((Grid)comparison.Content).Children[0]).Children.OfType<FluentIconButton>()
-				.Any(button => button.Description == "Back" && button.IsEnabled));
-		ClickScreenAction((ContentPage)owner.Navigation.NavigationStack.Last(), "Back");
-		await WaitAsync(() => actions.IsEnabled);
-
-		files.SelectedItem = ((IEnumerable<SongFileRow>)files.ItemsSource).Single(row => row.Id == file.Id);
-		await InvokeMenuAsync("Duplicate Sheet");
-		await WaitAsync(() => actions.IsEnabled && session.GetSongFiles(source).Count == 3);
-		files.SelectedItem = null;
-		Check(!compare.IsEnabled, "Compare with more than two sheets requires a selection");
-		files.SelectedItem = ((IEnumerable<SongFileRow>)files.ItemsSource).Single(row => row.Id == file.Id);
-		Check(compare.IsEnabled, "Selecting a sheet did not enable Compare Sheets");
-		await CaptureAsync(sheets, "manage-sheets-actions.png");
-		string before = await File.ReadAllTextAsync(Path.Combine(session.DirectoryPath!, "database.json"));
-
-		async Task<(ContentPage Chooser, SearchBar Search, CollectionView Choices, FluentIconButton Copy)> OpenChooserAsync()
-		{
-			await InvokeMenuAsync("Copy To Another Song…");
-			await WaitAsync(() => owner.Navigation.NavigationStack.Last() is ContentPage { Title: "Copy Sheet to Another Song" });
-			var chooser = (ContentPage)owner.Navigation.NavigationStack.Last();
-			var layout = (Grid)chooser.Content;
-			var body = (Grid)layout.Children[1];
-			var header = (ScreenHeader)layout.Children[0];
-			return (chooser, body.Children.OfType<SearchBar>().Single(), body.Children.OfType<CollectionView>().Single(),
-				header.Actions.OfType<FluentIconButton>().Single(button => button.Description == "Copy Sheet"));
-		}
-
-		var choice = await OpenChooserAsync();
-		Check(!choice.Copy.IsEnabled, "The picker selected a destination automatically");
-		ClickScreenAction(choice.Chooser, "Back");
-		await WaitAsync(() => actions.IsEnabled);
-		Check(await File.ReadAllTextAsync(Path.Combine(session.DirectoryPath!, "database.json")) == before, "Cancel changed the book");
-		choice = await OpenChooserAsync();
-		choice.Search.Text = "Alpha Synthetic Artist";
-		object target = choice.Choices.ItemsSource.Cast<object>().Single();
-		Check((Guid)target.GetType().GetProperty("Id")!.GetValue(target)! == destination, "The filter included the source or the wrong destination");
-		choice.Choices.SelectedItem = target;
-		await CaptureAsync(choice.Chooser, "copy-sheet-destination.png");
-		((IButtonController)choice.Copy).SendClicked();
-		await WaitAsync(() => actions.IsEnabled && session.GetSongFiles(destination).Count == 2);
-		SongFileCatalogItem added = session.GetSongFiles(destination).Single(sheet => sheet.Id != existingDefault);
-		Check(!added.IsDefault && session.GetSongFiles(source).Single(sheet => sheet.IsDefault).Id == file.Id,
-			"Copy changed the default or removed the original");
-
-		var status = sheets.FindByName<Label>("status");
-		string copied = await File.ReadAllTextAsync(Path.Combine(session.DirectoryPath!, "database.json"));
-		Check(status.Text.StartsWith("Copied ", StringComparison.Ordinal), "The copy result was not shown");
+		Check(!sheets.FindByName<FluentIconButton>("preview").IsVisible, "Preview Sheet was visible for a single chart");
+		Check(reveal.IsEnabled && reveal.Icon == "FolderOpen" && compare.Icon == "ItemCompare" && !compare.IsVisible,
+			"Manage Sheet actions were unavailable");
+		await CaptureAsync(sheets, "manage-sheets.png");
 		((IButtonController)reveal).SendClicked();
-		await WaitAsync(() => actions.IsEnabled);
-		Check(status.Text.StartsWith("Copied ", StringComparison.Ordinal), $"File Explorer failed: {status.Text}");
-		Check(await File.ReadAllTextAsync(Path.Combine(session.DirectoryPath!, "database.json")) == copied, "File Explorer changed the book");
-		Program.Trace("Revealed sheet: " + Path.Combine(session.DirectoryPath!, file.Name));
+		await WaitAsync(() => picker.LastRevealPath is not null);
+		string expectedPath = Path.Combine(session.DirectoryPath!, file.Name);
+		Check(picker.LastRevealPath == expectedPath && File.Exists(expectedPath), "File reveal did not pass the selected managed sheet to the picker");
 		ClickScreenAction(sheets, "Back");
-		Check(await sheets.Completion, "Copy did not report a changed book");
+		Check(!await sheets.Completion, "Viewing a sheet changed the book");
 	}
 
-	private static async Task VerifyInstrumentSettingsAsync(MainPage page, BookSession session, Guid list, Guid song)
+	private static async Task VerifyPerformanceSettingsAsync(MainPage page, BookSession session, Guid song)
 	{
-		Program.Trace("Verify instrument defaults and the setlist entry scope");
-		Guid bass = await session.Instruments.SaveProfileAsync(null, "Bass Guitar", session.DeviceId);
-		Guid piano = await session.Instruments.SaveProfileAsync(null, "Piano", session.DeviceId);
-
-		async Task<SongInstrumentSettingsPage> SongEditorAsync()
-		{
-			await WaitAsync(() => page.Navigation.NavigationStack.Last() is SongInstrumentSettingsPage
-				{ Handler.PlatformView: NativeElement { IsLoaded: true } });
-			return (SongInstrumentSettingsPage)page.Navigation.NavigationStack.Last();
-		}
-
-		static T Control<T>(ContentPage editor, string field)
-			=> (T)editor.GetType().GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(editor)!;
-
-		async Task SaveAsync(ContentPage editor, Task<bool> completion, bool fromOptions = false)
-		{
-			var header = (ScreenHeader)((Grid)editor.Content).Children[0];
-			((IButtonController)header.Actions.OfType<FluentIconButton>().Single(button => button.Description == "Save")).SendClicked();
-			await WaitAsync(() => completion.IsCompleted);
-			if (fromOptions)
-			{
-				await CloseOptionsMenuAsync(page);
-			}
-			await WaitAsync(() => !Busy(page));
-			Check(await completion, "Instrument settings did not save");
-		}
-
-		static void SelectAssigned(Picker picker, string name)
-		{
-			picker.SelectedItem = picker.ItemsSource.Cast<InstrumentProfileInfo>().Single(profile => profile.Name == name);
-		}
-
-		async Task<InstrumentSettingsPage> BookEditorAsync()
-		{
-			ContentPage performanceOptions = await OpenOptionsMenuAsync(page);
-			ClickOption(performanceOptions, "Instruments");
-			await WaitAsync(() => page.Navigation.NavigationStack.Last() is InstrumentSettingsPage
-				{ Handler.PlatformView: NativeElement { IsLoaded: true } });
-			var settings = (InstrumentSettingsPage)page.Navigation.NavigationStack.Last();
-			Control<Picker>(settings, "profiles").SelectedItem = "Bass Guitar";
-			return settings;
-		}
-
-		InstrumentSettingsPage editor = await BookEditorAsync();
-		var mode = Control<Picker>(editor, "defaultCapo");
-		Check(mode.SelectedIndex == (int)InstrumentCapoMode.Up, "Bass did not start with its inherited raise default");
-		Check(Control<Label>(editor, "profileHeading").Text == "New song assignments for Bass Guitar"
-			&& !ReferenceEquals(mode.Parent, Control<Picker>(editor, "bookDefault").Parent),
-			"Instrument defaults did not form a separate group for the selected profile");
-		await CaptureAsync(editor, "book-instrument-capo-default.png");
-		Control<Picker>(editor, "profiles").SelectedItem = "Piano";
-		Check(mode.SelectedIndex == (int)InstrumentCapoMode.Up
-			&& session.Instruments.GetNewAssignmentOptions(song, piano) is
-				{ CapoFret: null, TransposeSemitones: 0, CapoBehavior: CapoBehavior.RaiseShownChords },
-			"Piano did not start with its inherited raise default");
-		await CaptureAsync(editor, "book-instrument-piano-capo-default.png");
-		Control<Picker>(editor, "profiles").SelectedItem = "Bass Guitar";
-		mode.SelectedIndex = (int)InstrumentCapoMode.ConcertPitch;
-		Check(Control<Label>(editor, "capoHelp").Text.Contains("saves a fixed transpose", StringComparison.Ordinal),
-			"The capo-free preset did not explain its saved transpose");
-		await SaveAsync(editor, editor.Completion, fromOptions: true);
-		Check(session.Instruments.GetNewAssignmentOptions(song, bass).CapoFret == 0, "Explicit capo-free default did not apply");
-
-		editor = await BookEditorAsync();
-		Control<Picker>(editor, "defaultCapo").SelectedIndex = (int)InstrumentCapoMode.Up;
-		await SaveAsync(editor, editor.Completion, fromOptions: true);
-		Check(session.Instruments.GetNewAssignmentOptions(song, bass) is { CapoFret: null, CapoBehavior: CapoBehavior.RaiseShownChords },
-			"Profile capo default did not apply to new song settings");
-
-		Guid entryId = session.Database!.Setlists.Single(item => item.Id == list).Entries[0].Id;
-		SetlistEntrySettings original = session.GetSetlistEntrySettings(list, entryId);
-		await session.SaveSetlistEntrySettingsAsync(original, null, 2, null);
-		Call(page, "ShowManagementTab", true, false);
-		Call(page, "OpenSetlist", list);
-		var entries = page.FindByName<CollectionView>("SetlistEntries");
-		var first = ((IEnumerable<SetlistEntryRow>)entries.ItemsSource).First();
-		entries.SelectedItem = first;
-		await WaitAsync(() => page.FindByName<Grid>("PerformanceSurface").IsVisible && (bool)Field(page, "viewerReady")!);
+		Program.Trace("Open song performance settings");
 		await WaitAsync(() => !Busy(page));
-		var surface = page.FindByName<Grid>("PerformanceSurface");
-		var performanceHeader = page.FindByName<ScreenHeader>("PerformanceHeader");
-		((IButtonController)performanceHeader.Children.OfType<FluentIconButton>().Single()).SendClicked();
-		await WaitAsync(() => !surface.IsVisible);
-		ContentPage menu = await OpenOptionsMenuAsync(page);
-		ClickOption(menu, "Resume Last Performance");
-		await WaitAsync(() => ReferenceEquals(page.Navigation.NavigationStack.Last(), page) && !Busy(page)
-			&& surface.IsVisible && (bool)Field(page, "viewerReady")!);
-		Check(Field(page, "performanceSetlistId") is Guid resumedList && resumedList == list,
-			"Resume Last Performance did not return to the saved setlist");
-		Program.Trace("Resume Last Performance reopened the saved setlist from Options");
-		var instrument = page.FindByName<InstrumentSelector>("QuickInstrument");
-		void OpenInstrumentMenu() =>
-			((FluentIconSplitButton)instrument.Content).MenuItems.Single(item => item.Text == "Instrument Settings").Invoke();
-		OpenInstrumentMenu();
-		SongInstrumentSettingsPage songEditor = await SongEditorAsync();
-		Control<Picker>(songEditor, "entryInstrument").SelectedItem = "Bass Guitar";
-		((IButtonController)Control<Button>(songEditor, "clearTranspose")).SendClicked();
-		Check(session.GetSetlistEntrySettings(list, first.EntryId).TransposeSemitones == 2, "Entry edit committed before Save");
-		await CaptureAsync(songEditor, "instrument-for-setlist-entry.png");
-		await SaveAsync(songEditor, songEditor.Completion);
-		Check(instrument.SelectedId == bass && session.GetSetlistEntrySettings(list, first.EntryId).InstrumentProfileId == bass,
-			"Saving from the instrument menu did not switch the current entry");
-		Check(session.GetSetlistEntrySettings(list, first.EntryId).TransposeSemitones is null, "Entry transpose stayed set after clearing it");
-		Check(session.Instruments.GetAssignedProfiles(song).All(profile => profile.Id != bass)
-			&& session.Database!.Setlists.Single().Entries.Skip(1).All(entry => entry.InstrumentProfileId is null),
-			"An entry-only instrument changed the song or another entry");
-
-		OpenInstrumentMenu();
-		songEditor = await SongEditorAsync();
-		var assigned = Control<Picker>(songEditor, "instrument");
-		Check(assigned.ItemsSource.Cast<InstrumentProfileInfo>().Select(profile => profile.Name).SequenceEqual(["Acoustic Guitar", "Electric Guitar"]),
-			"Song editor exposed an unassigned profile");
-		var header = (ScreenHeader)((Grid)songEditor.Content).Children[0];
-		Check(header.Actions.OfType<FluentIconButton>().Select(button => button.Description).SequenceEqual(["Save"]),
-			"Song screen exposed book-profile commands");
-		((IButtonController)Control<Button>(songEditor, "add")).SendClicked();
-		await ChooseAsync(page, "1. Bass Guitar", songEditor);
-		await WaitAsync(() => assigned.SelectedItem is InstrumentProfileInfo profile && profile.Id == bass);
-		var transpose = Control<Entry>(songEditor, "transpose");
-		Check(Control<Label>(songEditor, "settingsHeading").Text == "Settings for Bass Guitar"
-			&& string.IsNullOrEmpty(Control<Entry>(songEditor, "capo").Text) && transpose.Text == "0"
-			&& Control<Picker>(songEditor, "behavior").SelectedIndex == (int)CapoBehavior.RaiseShownChords,
-			"Adding Bass Guitar did not show its own inherited capo settings");
-		transpose.Text = "5";
-		SelectAssigned(assigned, "Acoustic Guitar");
-		Check(Control<Label>(songEditor, "settingsHeading").Text == "Settings for Acoustic Guitar",
-			"The instrument settings group did not follow the picker");
-		SelectAssigned(assigned, "Bass Guitar");
-		Check(transpose.Text == "5", "Switching assigned instruments lost draft settings");
-		SelectAssigned(assigned, "Electric Guitar");
-		((IButtonController)Control<Button>(songEditor, "remove")).SendClicked();
-		Check(session.Instruments.GetAssignedProfiles(song).All(profile => profile.Id != bass)
-			&& session.Instruments.GetAssignedProfiles(song).Count == 2, "Assignment edit committed before Save");
-		await SaveAsync(songEditor, songEditor.Completion);
-		Check(session.Instruments.GetAssignedProfiles(song).Select(profile => profile.Name).SequenceEqual(["Acoustic Guitar", "Bass Guitar"])
-			&& session.Instruments.GetSongSettings(song, bass).Options.TransposeSemitones == 5
-			&& session.Instruments.GetProfiles().Any(profile => profile.Name == "Electric Guitar"), "Saving song assignments changed the book profiles or lost a draft");
-
-		OpenInstrumentMenu();
-		songEditor = await SongEditorAsync();
-		SelectAssigned(Control<Picker>(songEditor, "instrument"), "Bass Guitar");
-		((IButtonController)Control<Button>(songEditor, "reset")).SendClicked();
-		Check(Control<Entry>(songEditor, "transpose").Text == "0" && session.Instruments.GetSongSettings(song, bass).Options.TransposeSemitones == 5,
-			"Reset failed to stage the selected instrument's defaults");
-		header = (ScreenHeader)((Grid)songEditor.Content).Children[0];
-		((IButtonController)header.Children.OfType<FluentIconButton>().Single()).SendClicked();
-		await ChooseAsync(page, "Discard Changes", songEditor);
-		Check(!await songEditor.Completion && session.Instruments.GetSongSettings(song, bass).Options.TransposeSemitones == 5,
-			"Discard applied a staged reset");
-		Program.Trace("Capo defaults, isolated entry settings, and staged assignment changes passed");
+		Task pending = (Task)Call(page, "ManageSongAsync", session.SearchSongs(null, includeArchived: true).Single(row => row.Id == song), "Performance Settings")!;
+		if (pending.IsCompleted) throw new Exception(page.FindByName<Label>("Status").Text);
+		await WaitAsync(() => page.Navigation.NavigationStack.Last() is ContentPage { Title: "Performance Settings", Handler: not null });
+		ContentPage editor = (ContentPage)page.Navigation.NavigationStack.Last();
+		var picker = ((ScrollView)((Grid)editor.Content).Children[1]).Content as VerticalStackLayout;
+		var choices = picker!.Children.OfType<Grid>().SelectMany(row => row.Children.OfType<Picker>()).Single(item => item.Title == "Choose a preset");
+		Program.Trace("Stage the Bass preset");
+		choices.SelectedItem = "Bass";
+		Program.Trace("Bass selection returned");
+		Check(session.Database!.Songs.Single(item => item.Id == song).Performance.CapoFret == 2, "Preset applied before Save");
+		await CaptureAsync(editor, "performance-settings.png");
+		ClickScreenAction(editor, "Save");
+		await pending;
+		Song stored = session.Database.Songs.Single(item => item.Id == song);
+		Check(stored.Performance.CapoFret == 0, "Bass did not save the no-capo setting");
+		Program.Trace("Song performance preset saved");
+		await session.SaveSongPerformanceAsync(session.Database.Id, song, stored.Revision.Revision, new() { CapoFret = 2 });
+		Call(page, "RefreshCatalogAfterEdit", "Restored fixture settings", true);
 	}
 
 	private static async Task VerifyOneDriveToolbarAsync(MainPage page, FileSystemBookStore store, BookLocation location)
@@ -641,9 +522,20 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 		Check(OptionsBody(menu).Children.OfType<Label>().Where(label => SemanticProperties.GetHeadingLevel(label) != SemanticHeadingLevel.None)
 			.Select(label => label.Text).SequenceEqual(new[]
 			{
-				"Display and Editing", "Performance", "Book Defaults", "Controls", "Book and Files", "Current Book", "Windows",
+				"Display and Editing", "Performance", "Book Defaults", "Controls", "Book and Files", "Current Book", "Windows", "About",
 			}), "The main Options page omitted an expected section");
 		await CaptureAsync(menu, "options-main.png");
+		var assembly = typeof(MainPage).Assembly;
+		Version version = assembly.GetName().Version!;
+		string timestamp = assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(item => item.Key == "BuildTime").Value!;
+		var culture = System.Globalization.CultureInfo.InvariantCulture;
+		DateTimeOffset built = DateTimeOffset.Parse(timestamp, culture).ToLocalTime();
+		string copyright = assembly.GetCustomAttribute<AssemblyCopyrightAttribute>()!.Copyright;
+		Label[] about = OptionsBody(menu).Children.OfType<Label>().TakeLast(3).ToArray();
+		Check(about[0].Text == "Menees ChordBook " + version.ToString(version.Revision == 0 ? 3 : 4)
+			&& about[1].Text == "Built " + built.ToString("yyyy-MM-dd HH:mm:ss zzz", culture)
+			&& about[2].Text == copyright, "About did not show the MAUI assembly's version, build time and copyright");
+		Program.Trace("Options About matched assembly metadata. " + string.Join(" / ", about.Select(label => label.Text)));
 		ClickOption(menu, "Rename Book");
 		await ChooseAsync(page, "Cancel", menu);
 		await WaitAsync(() => OptionsBody(menu).IsEnabled);
@@ -713,12 +605,12 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 		Check((header.Fields & (CatalogColumn.Album | CatalogColumn.Duration)) == 0, "Optional columns were visible at their defaults");
 		var root = (NativeElement)page.Handler!.PlatformView!;
 		await WaitAsync(() => Descendants(root).OfType<Microsoft.UI.Xaml.Controls.TextBlock>()
-			.Any(text => text.Text == "Acoustic Guitar, Electric Guitar" && text.ActualWidth > 0));
+			.Any(text => text.Text == "Capo 2" && text.ActualWidth > 0));
 		page.Window.Width = 480;
 		await WaitAsync(() => (header.Fields & CatalogColumn.Compact) != 0
-			&& header.Children.OfType<CatalogCell>().Any(cell => cell.Text == "Instruments" && !cell.IsVisible));
+			&& header.Children.OfType<CatalogCell>().Any(cell => cell.Text == "Song Settings" && !cell.IsVisible));
 		await WaitAsync(() => Descendants(root).OfType<Microsoft.UI.Xaml.Controls.TextBlock>()
-			.Any(text => text.Text == "Acoustic Guitar, Electric Guitar" && text.ActualWidth > 0));
+			.Any(text => text.Text == "Capo 2" && text.ActualWidth > 0));
 		page.Window.Width = 1100;
 		await WaitAsync(() => (header.Fields & CatalogColumn.Compact) == 0);
 		search.Text = "Alpha";
@@ -726,7 +618,7 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 		search.Text = "Zulu";
 		await WaitAsync(() => (header.Fields & CatalogColumn.Instruments) != 0);
 		await WaitAsync(() => Descendants(root).OfType<Microsoft.UI.Xaml.Controls.TextBlock>()
-			.Any(text => text.Text == "Acoustic Guitar, Electric Guitar" && text.ActualWidth > 0));
+			.Any(text => text.Text == "Capo 2" && text.ActualWidth > 0));
 		search.Text = string.Empty;
 
 		string before = await store.ReadDatabaseJsonAsync(location);
@@ -788,8 +680,8 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 				"Existing column visibility settings were not carried forward");
 
 			ContentPage settings = await OpenColumnsAsync(useMenu: true);
-			Check(FindPicker(settings, "Instruments").SelectedIndex == 1 && FindPicker(settings, "Album").SelectedIndex == 2,
-				"Song Columns defaults should be If Populated for Instruments and Never for Album");
+			Check(FindPicker(settings, "Song Settings").SelectedIndex == 1 && FindPicker(settings, "Album").SelectedIndex == 2,
+				"Song Columns defaults should be If Populated for Song Settings and Never for Album");
 			Check(!FindMoveButton(settings, "Artist", "Up").IsEnabled && !FindMoveButton(settings, "Sort Artist", "Down").IsEnabled,
 				"The first and last column could be moved past the ends");
 			FindPicker(settings, "Album").SelectedIndex = 0;
@@ -797,15 +689,15 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 			FindPicker(settings, "Duration").SelectedIndex = 1;
 			FindPicker(settings, "Capo").SelectedIndex = 2;
 
-			FluentIconButton up = FindMoveButton(settings, "Instruments", "Up");
-			int startingRow = Grid.GetRow((BindableObject)FindColumnRow(settings, "Instruments"));
+			FluentIconButton up = FindMoveButton(settings, "Song Settings", "Up");
+			int startingRow = Grid.GetRow((BindableObject)FindColumnRow(settings, "Song Settings"));
 			for (int move = 0; move < startingRow; move++)
 			{
 				((IButtonController)up).SendClicked();
 			}
 
-			Check(!up.IsEnabled && Grid.GetRow((BindableObject)FindColumnRow(settings, "Instruments")) == 0,
-				"Moving Instruments did not reorder the settings form");
+			Check(!up.IsEnabled && Grid.GetRow((BindableObject)FindColumnRow(settings, "Song Settings")) == 0,
+				"Moving Song Settings did not reorder the settings form");
 			await CaptureAsync(settings, "song-column-order-settings.png");
 			ClickColumnAction(settings, "Save");
 			await CloseOptionsMenuAsync(page);
@@ -824,8 +716,8 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 			double RowY(string text) => Descendants(root).OfType<Microsoft.UI.Xaml.Controls.TextBlock>()
 				.FirstOrDefault(cell => cell.Text == text && cell.ActualHeight > 0)?.TransformToVisual(null).TransformPoint(new(0, 0)).Y
 				?? double.PositiveInfinity;
-			await WaitAsync(() => RowY("Zulu") < RowY("Acoustic Guitar, Electric Guitar")
-				&& RowY("Acoustic Guitar, Electric Guitar") < RowY("Synthetic Artist"));
+			await WaitAsync(() => RowY("Zulu") < RowY("Capo 2")
+				&& RowY("Capo 2") < RowY("Synthetic Artist"));
 			page.Window.Width = 1100;
 			await WaitAsync(() => (header.Fields & CatalogColumn.Compact) == 0);
 			search.Text = "Alpha";
@@ -853,14 +745,14 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 			object? songMeasurement = measurementField.GetValue(header);
 			object? setlistMeasurement = measurementField.GetValue(entryHeader);
 			settings = await OpenColumnsAsync(useMenu: false);
-			((IButtonController)FindMoveButton(settings, "Instruments", "Down")).SendClicked();
+			((IButtonController)FindMoveButton(settings, "Song Settings", "Down")).SendClicked();
 			ClickColumnAction(settings, "Save");
 			await WaitAsync(() => HeaderPosition(header, CatalogColumn.Artist) == 1 && HeaderPosition(header, CatalogColumn.Instruments) == 2);
 			Check(ReferenceEquals(songMeasurement, measurementField.GetValue(header))
 				&& ReferenceEquals(setlistMeasurement, measurementField.GetValue(entryHeader)), "A column move remeasured the lists");
 
 			settings = await OpenColumnsAsync(useMenu: false);
-			((IButtonController)FindMoveButton(settings, "Instruments", "Up")).SendClicked();
+			((IButtonController)FindMoveButton(settings, "Song Settings", "Up")).SendClicked();
 			ClickColumnAction(settings, "Back");
 			await ChooseAsync(page, "Discard Changes", settings);
 			await WaitAsync(() => ReferenceEquals(page.Navigation.NavigationStack.Last(), page));
@@ -899,7 +791,7 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 		{
 			if (forSong)
 			{
-				Call(page, "ManageSongAsync", song, "Display Settings");
+				Call(page, "ManageSongAsync", session.SearchSongs(null, includeArchived: true).Single(row => row.Id == song), "Display Settings");
 			}
 			else
 			{
@@ -1069,6 +961,99 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 		}
 	}
 
+	private static async Task VerifyNotationAvailabilityAsync(
+		MainPage page, BookSession session, BookApplicationSession app, FileSystemBookStore store, BookLocation location, Guid song)
+	{
+		Program.Trace("Verify available chord notations and paired rendering");
+		const string Required = "Roman (Letter)";
+		const string SongNotation = "Letter (Nashville)";
+		string key = "ChordBook.EnabledNotations." + session.DeviceId.ToString("D");
+		DisplayProfile previous = session.Database!.BookSettings.DefaultDisplayProfile;
+		await app.SaveDisplaySettingsAsync(null, new() { NotationSystem = Required }, session.DeviceId);
+		await app.SaveSongDisplayOverrideAsync(song, new() { NotationSystem = SongNotation }, session.DeviceId);
+		string before = await store.ReadDatabaseJsonAsync(location);
+
+		static Dictionary<string, CheckBox> Checks(ContentPage options)
+			=> OptionsBody(options).Children.OfType<VerticalStackLayout>().Single().Children.OfType<Grid>()
+				.SelectMany(row => row.Children.OfType<CheckBox>()).ToDictionary(SemanticProperties.GetDescription);
+
+		try
+		{
+			ContentPage options = await OpenAppEditorOptionsAsync(page);
+			Dictionary<string, CheckBox> checks = Checks(options);
+			Check(checks.Count == 9 && !checks[Required + " (current book default)"].IsEnabled
+				&& checks[Required + " (current book default)"].IsChecked, "An otherwise disabled book default was not required");
+			Check(checks.Where(item => item.Value.IsChecked && item.Value.IsEnabled).Select(item => item.Key)
+				.SequenceEqual(new[] { "Letter", "Nashville", "Roman", "Letter (Nashville)", "Nashville (Letter)" }),
+				"The initial enabled choices differ from the expected defaults");
+			await CaptureAsync(options, "available-chord-notations.png");
+			checks[SongNotation].IsChecked = false;
+			checks["Nashville (Roman)"].IsChecked = true;
+			ClickScreenAction(options, "Save");
+			await CloseOptionsMenuAsync(page);
+			Check(await store.ReadDatabaseJsonAsync(location) == before, "Availability edited the book catalog");
+
+			using BookSession reopened = new(app, session.DeviceId);
+			Check((await reopened.GetPresentationAsync(song)).Html?.Contains(">II<span class=\"chord-secondary\"> (Bb)") == true,
+				"The disabled song choice did not fall back to the book default after reopening");
+			Check(session.Database!.Songs.Single(item => item.Id == song).DisplayOverride?.NotationSystem == SongNotation,
+				"Disabling the notation deleted the saved song preference");
+
+			Call(page, "ManageSongAsync", session.SearchSongs(null, includeArchived: true).Single(row => row.Id == song), "Display Settings");
+			await WaitAsync(() => page.Navigation.NavigationStack.Last() is DisplaySettingsPage
+				{ Handler.PlatformView: NativeElement { IsLoaded: true } });
+			var display = (DisplaySettingsPage)page.Navigation.NavigationStack.Last();
+			object form = typeof(DisplaySettingsPage).GetField("portable", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(display)!;
+			var picker = (Picker)form.GetType().GetField("notation", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form)!;
+			Check(Equals(picker.SelectedItem, SongNotation + " (unavailable)") && !picker.ItemsSource.Contains(SongNotation)
+				&& picker.ItemsSource.Contains(Required), "Song settings did not indicate the disabled saved choice");
+			ClickScreenAction(display, "Back");
+			await WaitAsync(() => display.Completion.IsCompleted && !Busy(page));
+
+			SongRow row = session.SearchSongs(null, includeArchived: false).Single(item => item.Id == song);
+			await (Task)Call(page, "ShowSongAsync", row, new[] { row }, 0, null, false, true, false, null)!;
+			var quick = page.FindByName<Picker>("QuickNotation");
+			Check(!quick.ItemsSource.Contains(SongNotation) && quick.ItemsSource.Contains(Required)
+				&& quick.ItemsSource.Contains("Nashville (Roman)") && Equals(quick.SelectedItem, "Default"),
+				"The quick picker did not apply the availability settings");
+			quick.SelectedItem = "Nashville (Roman)";
+			var browser = (Microsoft.UI.Xaml.Controls.WebView2)page.FindByName<WebView>("SongViewer").Handler!.PlatformView!;
+			await NativeSongBrowserSmoke.WaitForScriptAsync(browser,
+				"document.querySelector('.chord-pair')?.textContent === '2 (II)'"
+				+ " && getComputedStyle(document.querySelector('.chord-pair')).whiteSpace === 'nowrap'", "true");
+			using (FileStream capture = File.Create(Path.Combine(AppContext.BaseDirectory, "paired-chord-performance.png")))
+			{
+				await browser.CoreWebView2.CapturePreviewAsync(
+					Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, capture.AsRandomAccessStream());
+			}
+
+			quick.SelectedItem = "Default";
+			await NativeSongBrowserSmoke.WaitForScriptAsync(browser,
+				"document.querySelector('.chord-pair')?.textContent === 'II (Bb)'", "true");
+			var performanceHeader = page.FindByName<ScreenHeader>("PerformanceHeader");
+			((IButtonController)performanceHeader.Children.OfType<FluentIconButton>().Single()).SendClicked();
+			await WaitAsync(() => !page.FindByName<Grid>("PerformanceSurface").IsVisible);
+
+			options = await OpenAppEditorOptionsAsync(page);
+			checks = Checks(options);
+			Check(!checks[SongNotation].IsChecked && checks["Nashville (Roman)"].IsChecked, "Saved availability was lost");
+			checks[SongNotation].IsChecked = true;
+			ClickScreenAction(options, "Save");
+			await CloseOptionsMenuAsync(page);
+			Check((await session.GetPresentationAsync(song)).Html?.Contains("Bb<span class=\"chord-secondary\"> (2)") == true,
+				"Re-enabling the song choice did not restore its paired notation");
+			Check(await store.ReadDatabaseJsonAsync(location) == before, "Changing availability rewrote the catalog");
+		}
+		finally
+		{
+			Preferences.Default.Remove(key);
+			await app.SaveSongDisplayOverrideAsync(song, new(), session.DeviceId);
+			await app.SaveDisplaySettingsAsync(null, previous, session.DeviceId);
+		}
+
+		Program.Trace("Availability defaults, required book choice, filter and fallback, saved preference, and WebView2 pairs passed");
+	}
+
 	private static async Task<ContentPage> OpenOptionsMenuAsync(MainPage page)
 	{
 		Click(page, "OptionsButton");
@@ -1078,7 +1063,7 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 		Check(OptionButtons(menu).Select(button => button.Text).SequenceEqual(new[]
 		{
 			"Resume Last Performance", "Display Settings", "Song Columns", "App and Editor",
-			"Instruments", "Metronome Defaults", "Keyboard and Pedals",
+			"Metronome Defaults", "Keyboard and Pedals",
 			"Rename Book", "Backup and Restore", "Review Folder Changes", "Validate Book", "File Associations",
 		}), "The main Options page did not expose its actions in order");
 		return menu;
@@ -1125,7 +1110,7 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 	internal static async Task WaitAsync(Func<bool> ready)
 	{
 		for (int attempt = 0; attempt < 300; attempt++) { if (ready()) return; await Task.Delay(20); }
-		throw new Exception("Setlist editor did not reach expected state. " + File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "trace.txt")));
+		throw new Exception("Fixture did not reach the expected state.");
 	}
 	internal static IEnumerable<Microsoft.UI.Xaml.DependencyObject> Descendants(Microsoft.UI.Xaml.DependencyObject parent)
 	{
@@ -1160,11 +1145,14 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 	internal static async Task CaptureAsync(Microsoft.UI.Xaml.UIElement view, string name)
 	{
 		await Task.Delay(100);
+		// Repeated RenderTargetBitmap captures across the full run can crash the native renderer during later resizes.
+		if (!Program.CaptureScreenshots) return;
+		Program.Trace("Capture " + name);
 		var bitmap = new Microsoft.UI.Xaml.Media.Imaging.RenderTargetBitmap();
 		await bitmap.RenderAsync(view);
 		byte[] pixels = (await bitmap.GetPixelsAsync()).ToArray();
 		Check(pixels.Length > 0, "Empty native page capture");
-		using FileStream output = File.Create(Path.Combine(AppContext.BaseDirectory, name));
+		using FileStream output = File.Create(Path.Combine(Program.ReportDirectory, name));
 		var encoder = await global::Windows.Graphics.Imaging.BitmapEncoder.CreateAsync(global::Windows.Graphics.Imaging.BitmapEncoder.PngEncoderId, output.AsRandomAccessStream());
 		encoder.SetPixelData(global::Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, global::Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,
 			(uint)bitmap.PixelWidth, (uint)bitmap.PixelHeight, 96, 96, pixels);
@@ -1174,12 +1162,19 @@ public sealed partial class SmokeMauiApp : Microsoft.Maui.Controls.Application
 
 internal sealed class NoPicker : IWindowsPicker
 {
+	internal string? LastRevealPath { get; private set; }
+
 	public Task<IReadOnlyList<string>> PickFilesAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
 	public Task<string?> PickFolderAsync(CancellationToken cancellationToken) => Task.FromResult<string?>(null);
 	public Task<string?> PickFileAsync(string extension, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
 	public Task<string?> SaveFileAsync(string suggestedName, string extension, string description, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
 	public Task OpenFolderAsync(string path, CancellationToken cancellationToken) => Task.CompletedTask;
-	public Task ShowFileInExplorerAsync(string path, CancellationToken cancellationToken) => Task.CompletedTask;
+	public Task ShowFileInExplorerAsync(string path, CancellationToken cancellationToken)
+	{
+		cancellationToken.ThrowIfCancellationRequested();
+		this.LastRevealPath = path;
+		return Task.CompletedTask;
+	}
 }
 internal sealed class SilentMetronome : IMetronomeEngine
 {

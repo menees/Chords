@@ -30,7 +30,7 @@ public sealed class SongFileManagementTests
 		{
 			using FileSystemBookStore store = new(Path.Combine(root, "Books"));
 			Guid device = Guid.NewGuid();
-			BookLocation location = await store.CreateBookAsync("Sheets", device, token);
+			BookLocation location = await store.CreateLegacyBookAsync("Sheets", device, token);
 			BookApplicationSession session = new();
 			await session.ActivateAsync(store, location, token);
 			Guid songId = await session.CreateSongAsync("Catalog", ["Original artist"], ["Tag"], "[C]Original", device, token);
@@ -48,6 +48,7 @@ public sealed class SongFileManagementTests
 				session.Database.Songs.Single().Artists.ShouldBe(["Original artist"]);
 				session.GetSongFiles(songId).Single(file => file.IsDefault).Id.ShouldBe(original.Id);
 				addedId = session.Database.SongFiles.Single(file => file.Id != original.Id).Id;
+				session.GetSongFiles(songId).Single(file => file.Id == addedId).DisplayName.ShouldBe("Alternative.cho");
 				ChordDatabase identity = session.Database;
 				await session.SetSongFilePositionAsync(songId, addedId, 1, device, token);
 				session.Database.ShouldBeSameAs(identity);
@@ -56,6 +57,8 @@ public sealed class SongFileManagementTests
 				session.GetSongFiles(songId).Single(file => file.IsDefault).Id.ShouldBe(original.Id);
 				session.Search(string.Empty).Single().ActiveFileCount.ShouldBe(1);
 				await session.SetSongFileArchivedAsync(songId, addedId, false, device, token);
+				await session.RenameSongFileAsync(songId, addedId, "Catalog", device, token);
+				session.GetSongFiles(songId).ShouldAllBe(file => file.Name == file.DisplayName && file.Name.Contains(file.Id.ToString("D")));
 				await session.RenameSongFileAsync(songId, addedId, "Alternate arrangement", device, token);
 				(await session.ImportSongFilesAsync(songId, [importedPath], device, token)).ShouldBe(0);
 				string beforeFailure = await store.ReadDatabaseJsonAsync(location, token);
@@ -94,7 +97,7 @@ public sealed class SongFileManagementTests
 		var token = this.TestContext.CancellationToken;
 		Guid device = Guid.NewGuid();
 		InMemoryBookStore store = new();
-		BookLocation location = await store.CreateBookAsync("Deletion", device, token);
+		BookLocation location = await store.CreateLegacyBookAsync("Deletion", device, token);
 		BookApplicationSession session = new();
 		await session.ActivateAsync(store, location, token);
 		Guid songId = await session.CreateSongAsync("Song", [], [], "[C]Song", device, token);
@@ -137,7 +140,7 @@ public sealed class SongFileManagementTests
 		var token = this.TestContext.CancellationToken;
 		Guid device = Guid.NewGuid();
 		InMemoryBookStore store = new();
-		BookLocation location = await store.CreateBookAsync("Concurrency", device, token);
+		BookLocation location = await store.CreateLegacyBookAsync("Concurrency", device, token);
 		BookApplicationSession session = new();
 		await session.ActivateAsync(store, location, token);
 		Guid songId = await session.CreateSongAsync("Song", [], [], "[C]Song", device, token);

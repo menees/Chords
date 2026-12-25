@@ -33,7 +33,7 @@ public static class SongDisplaySettings
 		if (!double.IsFinite(profile.FontSize) || profile.FontSize is < MinimumSize or > MaximumSize
 			|| !double.IsFinite(profile.LineSpacing) || profile.LineSpacing is < MinimumSpacing or > MaximumSpacing
 			|| profile.Columns is < 1 or > MaximumColumns || profile.Theme is not ("Default" or "Light" or "Dark")
-			|| !Enum.IsDefined(profile.FontFamily) || profile.NotationSystem is not ("Letter" or "Nashville" or "Roman"))
+			|| !Enum.IsDefined(profile.FontFamily) || !ChordNotationSettings.IsSupported(profile.NotationSystem))
 		{
 			throw new ArgumentException("Use 8–72 px text, 0.5–3 spacing, 1–4 columns and a listed theme, font and notation.");
 		}
@@ -63,14 +63,15 @@ public static class SongDisplaySettings
 	public static string Render(Document document, DisplayProfile profile, bool responsivePages = true)
 	{
 		Validate(profile);
-		if (profile.NotationSystem != "Letter")
+		ChordNotationOptions notation = ChordNotationSettings.GetOptions(profile.NotationSystem);
+		if (notation.Secondary is null && notation.Primary != Notation.Name)
 		{
-			Notation notation = profile.NotationSystem == "Nashville" ? Notation.Nashville : Notation.Roman;
-			document = new NotationTransformer(document, notation).Transform().Document;
+			document = new NotationTransformer(document, notation.Primary).Transform().Document;
 		}
 
 		HtmlFormatterOptions options = new()
 		{
+			ChordNotation = notation.Secondary.HasValue ? notation : null,
 			LineSpacing = profile.LineSpacing,
 			ResponsivePages = responsivePages,
 			FretDiagramMode = profile.ShowChords ? ChordDiagramMode.Image : ChordDiagramMode.None,

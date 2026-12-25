@@ -9,6 +9,10 @@ public sealed class SetlistEntry
 	/// <summary>Gets or sets the song identifier.</summary>
 	public Guid SongId { get; set; }
 
+	/// <summary>Gets or sets an exception to the setlist preset. Null follows the setlist.</summary>
+	[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))]
+	public PerformancePreset? PerformancePreset { get; set; }
+
 	/// <summary>Gets or sets the preferred song-file identifier.</summary>
 	public Guid? PreferredSongFileId { get; set; }
 

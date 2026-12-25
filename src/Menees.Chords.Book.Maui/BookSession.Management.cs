@@ -43,19 +43,15 @@ public sealed partial class BookSession
 			cancellationToken);
 	}
 
+	public string GetDuplicateSetlistName(Guid setlistId) => this.application.GetDuplicateSetlistName(setlistId);
+
+	public Task<Guid> DuplicateSetlistAsync(Guid setlistId, string name, CancellationToken cancellationToken = default)
+		=> Task.Run(() => this.application.DuplicateSetlistAsync(setlistId, name, this.DeviceId, cancellationToken), cancellationToken);
+
 	public SetlistEdit GetSetlistEdit(Guid setlistId) => this.application.GetSetlistEdit(setlistId);
 
 	public Task SaveSetlistEditAsync(SetlistEdit draft, CancellationToken cancellationToken = default)
 		=> Task.Run(() => this.application.SaveSetlistEditAsync(draft, this.DeviceId, cancellationToken), cancellationToken);
-
-	public SetlistEntrySettings GetSetlistEntrySettings(Guid setlistId, Guid entryId)
-		=> this.application.GetSetlistEntrySettings(setlistId, entryId);
-
-	public Task SaveSetlistEntrySettingsAsync(
-		SetlistEntrySettings original, Guid? fileId, int? transpose, Guid? instrumentId, CancellationToken cancellationToken = default)
-		=> Task.Run(
-			() => this.application.SaveSetlistEntrySettingsAsync(original, fileId, transpose, instrumentId, this.DeviceId, cancellationToken),
-			cancellationToken);
 
 	public IReadOnlyList<BookSongGroup> GroupSongs(IReadOnlyList<Guid> songIds, string field)
 		=> this.application.GroupSongs(songIds, field);
@@ -141,27 +137,8 @@ public sealed partial class BookSession
 		SongVersionComparison comparison, SongVersionChoice choice, CancellationToken cancellationToken = default)
 		=> Task.Run(() => this.application.ResolveSongVersionsAsync(comparison, choice, this.DeviceId, cancellationToken), cancellationToken);
 
-	public async Task<int> ImportSongFilesAsync(Guid songId, IReadOnlyList<string> paths, CancellationToken cancellationToken = default)
-	{
-		Guid bookId = this.Database!.Id;
-		int count = await Task.Run(
-			() => this.application.ImportSongFilesAsync(songId, paths, this.DeviceId, cancellationToken), cancellationToken).ConfigureAwait(true);
-		if (count > 0)
-		{
-			this.RecordImportedSongs(bookId, (Guid[])[songId]);
-		}
-
-		return count;
-	}
-
 	public Task<Guid> DuplicateSongFileAsync(Guid songId, Guid fileId, CancellationToken cancellationToken = default)
 		=> Task.Run(() => this.application.DuplicateSongFileAsync(songId, fileId, this.DeviceId, cancellationToken), cancellationToken);
-
-	public Task<Guid> CopySongFileToSongAsync(Guid songId, Guid fileId, Guid destinationId, CancellationToken cancellationToken = default)
-		=> Task.Run(() => this.application.CopySongFileToSongAsync(songId, fileId, destinationId, this.DeviceId, cancellationToken), cancellationToken);
-
-	public Task SetSongFilePositionAsync(Guid songId, Guid fileId, int position, CancellationToken cancellationToken = default)
-		=> Task.Run(() => this.application.SetSongFilePositionAsync(songId, fileId, position, this.DeviceId, cancellationToken), cancellationToken);
 
 	public Task SetSongFileArchivedAsync(Guid songId, Guid fileId, bool archived, CancellationToken cancellationToken = default)
 		=> Task.Run(() => this.application.SetSongFileArchivedAsync(songId, fileId, archived, this.DeviceId, cancellationToken), cancellationToken);
@@ -199,6 +176,10 @@ public sealed partial class BookSession
 	public Task DeleteArchivedSetlistAsync(Guid id, CancellationToken cancellationToken = default)
 		=> this.application.DeleteArchivedSetlistAsync(id, this.DeviceId, cancellationToken);
 
+	public Task SaveSongPerformanceAsync(
+		Guid bookId, Guid songId, long revision, SongPerformance settings, CancellationToken cancellationToken = default)
+		=> Task.Run(() => this.application.SaveSongPerformanceAsync(bookId, songId, revision, settings, this.DeviceId, cancellationToken), cancellationToken);
+
 	public Task<SongEditDocument> GetSongEditAsync(Guid id, CancellationToken cancellationToken = default)
 		=> this.application.GetSongEditAsync(id, cancellationToken);
 
@@ -223,6 +204,13 @@ public sealed partial class BookSession
 	#endregion
 
 	#region Internal Methods
+
+	internal Task RestoreSheetAsync(Guid songId, SongFileRow sheet, CancellationToken cancellationToken = default)
+		=> Task.Run(
+			() => sheet.IsRecoveryVersion
+				? this.application.RestoreRecoverySheetAsync(songId, sheet.Id, this.DeviceId, cancellationToken)
+				: this.application.SetSongFileArchivedAsync(songId, sheet.Id, false, this.DeviceId, cancellationToken),
+			cancellationToken);
 
 	internal Task SaveEditorDirectiveNamesAsync(Guid bookId, bool previous, bool useLongNames, CancellationToken cancellationToken = default)
 		=> Task.Run(

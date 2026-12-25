@@ -111,6 +111,39 @@ public sealed class SyncReportingTests
 	}
 
 	[TestMethod]
+	public async Task ConvertedBookAndBassSetlistTravelInBothDirectionsWithoutTransferringUnchangedSheets()
+	{
+		CancellationToken token = this.TestContext.CancellationToken;
+		using Fixture fixture = new();
+		await fixture.InitializeAsync(token);
+		Guid song = fixture.Song;
+		string alternate = Path.Combine(fixture.A.GetDirectory(fixture.BookA), "Synthetic song (Bass).cho");
+		await File.WriteAllTextAsync(alternate, "{key: G}\n[G]Alternate", token);
+		await fixture.App.ImportSongFilesAsync(song, [alternate], fixture.DeviceA, token);
+		Guid fileId = fixture.App.GetSongFiles(song).Single(item => !item.IsDefault).Id;
+		Guid list = await fixture.App.CreateSetlistAsync("Bass", fixture.DeviceA, token);
+		Guid entry = (await fixture.App.AddSongsToSetlistAsync(list, [song], fixture.DeviceA, token)).Single();
+		await fixture.App.SaveSetlistEntrySettingsAsync(fixture.App.GetSetlistEntrySettings(list, entry), fileId, null, fixture.DeviceA, token);
+		await fixture.SyncAsync(fixture.A, fixture.BookA, fixture.DeviceA, token);
+		BookLocation second = await fixture.DownloadAsync(token);
+		await BookChartMigration.UpgradeAsync(fixture.A, fixture.BookA, fixture.DeviceA, token);
+		await fixture.App.ReloadAsync(token);
+		SetlistEdit draft = fixture.App.GetSetlistEdit(list);
+		draft.Value.PerformancePreset = PerformancePreset.Bass;
+		await fixture.App.SaveSetlistEditAsync(draft, fixture.DeviceA, token);
+		BookSyncResult push = await fixture.SyncAsync(fixture.A, fixture.BookA, fixture.DeviceA, token, SyncDirection.UpdateCloud);
+		push.UploadedSheets.ShouldBe(0);
+		BookSyncResult pull = await fixture.SyncAsync(fixture.B, second, fixture.DeviceB, token, SyncDirection.UpdateThisDevice);
+		pull.DownloadedSheets.ShouldBe(0);
+		ChordDatabase received = DatabaseJson.Deserialize(await fixture.B.ReadDatabaseJsonAsync(second, token));
+		received.SchemaVersion.ShouldBe(ChordDatabase.CurrentSchemaVersion);
+		received.Songs.Count.ShouldBe(2);
+		received.Setlists.Single().PerformancePreset.ShouldBe(PerformancePreset.Bass);
+		received.Setlists.Single().Entries.Single().SongId.ShouldBe(received.SongFiles.Single(item => item.Id == fileId).SongId);
+		(await fixture.PreviewAsync(fixture.B, second, fixture.DeviceB, token)).HasChanges.ShouldBeFalse();
+	}
+
+	[TestMethod]
 	public async Task LegacyCloudCopiesAreSkippedByDownloadAndRemovedByWritableSync()
 	{
 		var token = this.TestContext.CancellationToken;
@@ -295,7 +328,7 @@ public sealed class SyncReportingTests
 
 		public async Task InitializeAsync(CancellationToken token)
 		{
-			this.BookA = await this.A.CreateBookAsync("Reporting", this.DeviceA, token);
+			this.BookA = await this.A.CreateLegacyBookAsync("Reporting", this.DeviceA, token);
 			await this.App.ActivateAsync(this.A, this.BookA, token);
 			this.Song = await this.App.CreateSongAsync("Synthetic song", ["Test Artist"], [], "[C]Original", this.DeviceA, token);
 			await this.Cloud.AuthenticateAsync(token);

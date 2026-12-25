@@ -10,6 +10,13 @@ namespace Menees.Chords.Sync;
 /// <summary>Versioned, bound payload. Receipts are separate so progress does not rewrite the catalogs.</summary>
 internal sealed class SyncTransferDocument
 {
+	#region Internal Data
+
+	internal const int SharedTargetSchema = 2;
+	internal const int SplitTargetSchema = 3;
+
+	#endregion
+
 	#region Private Data
 
 	private string localJson = string.Empty;
@@ -18,12 +25,13 @@ internal sealed class SyncTransferDocument
 	private ChordDatabase? localDatabase;
 	private ChordDatabase? targetDatabase;
 	private ChordDatabase? cloudDatabase;
+	private ChordDatabase? cloudTargetDatabase;
 
 	#endregion
 
 	#region Public Properties
 
-	public int SchemaVersion { get; set; } = 2;
+	public int SchemaVersion { get; set; } = SharedTargetSchema;
 
 	public Guid Id { get; set; } = Guid.NewGuid();
 
@@ -44,6 +52,9 @@ internal sealed class SyncTransferDocument
 	public string TargetCatalogHash { get; set; } = string.Empty;
 
 	public string? CloudCatalogHash { get; set; }
+
+	[JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+	public string? CloudTargetCatalogHash { get; set; }
 
 	[JsonIgnore]
 	public string LocalJson
@@ -78,6 +89,12 @@ internal sealed class SyncTransferDocument
 		}
 	}
 
+	[JsonIgnore]
+	public string? CloudTargetJson { get; set; }
+
+	[JsonIgnore]
+	public string CloudCommitJson => this.CloudTargetJson ?? this.TargetJson;
+
 	public SyncItemReceipt? CloudCatalog { get; set; }
 
 	public List<SyncTransferAsset> Assets { get; set; } = [];
@@ -99,7 +116,12 @@ internal sealed class SyncTransferDocument
 		=> this.CloudJson is null ? null : this.cloudDatabase
 			??= this.CloudJson == this.LocalJson ? this.GetLocalDatabase() : DatabaseJson.Deserialize(this.CloudJson);
 
+	internal ChordDatabase GetCloudTargetDatabase() => this.CloudTargetJson is null ? this.GetTargetDatabase()
+		: this.cloudTargetDatabase ??= this.CloudTargetJson == this.CloudJson ? this.GetCloudDatabase()! : DatabaseJson.Deserialize(this.CloudTargetJson);
+
 	internal void SetParsedTarget(ChordDatabase database) => this.targetDatabase = database;
+
+	internal void SetParsedCloudTarget(ChordDatabase database) => this.cloudTargetDatabase = database;
 
 	#endregion
 }

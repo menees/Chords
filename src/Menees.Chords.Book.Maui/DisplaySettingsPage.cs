@@ -48,8 +48,9 @@ public sealed partial class DisplaySettingsPage : ContentPage
 		DisplayOverride? portablePatch = songId is Guid id
 			? database.Songs.Single(song => song.Id == id).DisplayOverride : FromProfile(this.bookDefaults);
 		DisplayProfile inheritance = DisplaySettingsResolver.Resolve(this.bookDefaults, this.deviceDefaults);
-		this.portable = new(portablePatch, inheritance, sparse: songId.HasValue);
-		this.local = new(localPatch, DisplaySettingsResolver.Resolve(inheritance, songId.HasValue ? portablePatch : null), sparse: true);
+		string[] available = session.GetAvailableNotations();
+		this.portable = new(portablePatch, inheritance, sparse: songId.HasValue, available);
+		this.local = new(localPatch, DisplaySettingsResolver.Resolve(inheritance, songId.HasValue ? portablePatch : null), sparse: true, available);
 		this.bookScope.Content = songId.HasValue ? "Song in This Book" : "Book Defaults";
 		this.bookScope.Margin = new Thickness(0, 0, ControlSpacing, 0);
 		this.deviceScope.Content = songId.HasValue ? "Song on This Device" : "This Device";
@@ -172,9 +173,11 @@ public sealed partial class DisplaySettingsPage : ContentPage
 		{
 			DisplayOverride portablePatch = this.portable.ReadPatch();
 			DisplayOverride localPatch = this.local.ReadPatch();
+			DisplayProfile defaults = this.songId.HasValue ? this.bookDefaults : this.ReadBookDefaults(portablePatch);
 			DisplayProfile profile = this.songId.HasValue
-				? DisplaySettingsResolver.Resolve(this.bookDefaults, this.deviceDefaults, portablePatch, localPatch)
-				: DisplaySettingsResolver.Resolve(this.ReadBookDefaults(portablePatch), localPatch);
+				? DisplaySettingsResolver.Resolve(defaults, this.deviceDefaults, portablePatch, localPatch)
+				: DisplaySettingsResolver.Resolve(defaults, localPatch);
+			profile.NotationSystem = ChordNotationSettings.Resolve(profile.NotationSystem, defaults.NotationSystem, this.session.EnabledNotations);
 			if (profile.Theme == "Default")
 			{
 				var app = global::Microsoft.Maui.Controls.Application.Current!;

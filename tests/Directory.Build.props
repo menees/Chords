@@ -15,6 +15,7 @@
 
 	<ItemGroup>
 		<Compile Include="..\AssemblyInfo.cs" Link="AssemblyInfo.cs" />
+		<Compile Include="..\LegacyBookFixture.cs" Link="LegacyBookFixture.cs" Condition="'$(MSBuildProjectName)' != 'Menees.Chords.Tests'" />
 	</ItemGroup>
 
 	<ItemGroup Condition="$(IsUnitTestProject)">

@@ -1,14 +1,14 @@
 # Compare and retain song sheets
 
-Open **Song Sheets** and choose **Compare Sheets**. With two sheets, the comparison opens directly. With more sheets, select one and choose another from the same song. A recovery appears to the left of its current counterpart. The heading shows the sheet’s original edit time and the time sync preserved it.
+Open **Manage Sheet** or **Manage Sheets** from the song menu to rename or locate a sheet in File Explorer. When the song has multiple sheets, you can preview a selected version. You can edit the active text chart here. For a song with multiple sheets, choose **Compare Sheets**. With two sheets, the comparison opens directly. With more sheets, select one and choose another from the same song. A recovery appears to the left of its current counterpart. The heading shows the sheet’s original edit time and the time sync preserved it.
 
 Text comparisons show aligned lines and highlight additions, removals and changes. Select text within either side to copy a range, or use **Copy Left Text** or **Copy Right Text** to copy that side's original decoded text, including its line endings. Source markup is displayed as text. The comparison is read-only; close it before editing a retained sheet.
 
 Each side shows its filename, edit time, active/archived status and available sync recovery time. PDF sheets receive side-by-side previews rather than a PDF difference calculation. A mixed text/PDF pair receives separate previews.
 
 - **Keep Left** or **Keep Right** confirms one atomic operation: make that sheet active and default, delete the other through a tombstone, and redirect song/instrument/setlist preferences to the retained sheet.
-- **Keep Both** makes both active and preserves the previous default when it belonged to the pair.
-- A successful **Keep** returns to Song Sheets. Cancel or copy text to stay in the comparison.
+- **Keep Both** keeps the active chart and archives the alternate. An archived sheet stays available for comparison.
+- A successful **Keep** returns to Manage Sheets. Cancel or copy text to stay in the comparison.
 
 Keeping a recovery sheet removes the automatic `Recovered ` prefix. When the original name is already in use by another retained sheet, the recovered sheet gets a numbered name such as `Set List Start (2).cho`.
 
@@ -16,13 +16,15 @@ Retaining sheets never changes their authored bytes. The app refuses a stale cat
 
 Text capture supports 4 MB per sheet. Line highlighting supports 20,000 lines per side and bounds divergent comparisons; larger line differences fall back to full read-only source without highlights. Oversized text sheets need an external viewer. PDF previews use the existing offline PDF viewer.
 
-## Previous saved text
+## When sync preserves a sheet
 
-A changed-text editor save archives an exact copy of the preceding bytes in the same staged transaction. Its comparison label identifies the save that retained it and the preceding edit time. Use Song Sheets to compare it with the current sheet, restore it as a separate active sheet, or retain one/both through comparison.
+Each song has at most one active chart. Separate arrangements have their own songs. Ordinary saves update the current chart without creating a previous-save copy.
 
-The next changed-text save replaces archived automatic copies for that source sheet through tombstones. Copies explicitly restored or retained remain ordinary alternatives. Metadata-only saves create no history. Full backups include these copies; making a backup conservatively leaves the current automatic copy available until the next text save. Histories produced independently on two PCs may coexist until that next save.
+When two devices have different edits to the same sheet, sync keeps one version active and preserves the other as an archived recovery sheet. A directional sync can also preserve an edit on the side it overwrites. If a transfer is interrupted and the books change before it resumes, sync can preserve the captured sheets before comparing the books again.
 
-Previous-save provenance is an optional catalog field. Current builds accept older books, but older strict readers cannot open a book after this field has been written. Use the same current app build on both PCs.
+Search for `recovery:true` to find songs with recovery sheets or `archivedfiles:true` for other archived sheets. Use **Compare Sheets** to review the differences and choose what to keep.
+
+If the song has no active chart, select the recovery sheet and choose **Restore**. This works even when it is the only sheet. ChordBook verifies the file, makes it the active chart and removes the recovery marker and automatic filename prefix. The song and sheet keep their identities and all other sheets stay in place.
 
 ## Acceptance
 

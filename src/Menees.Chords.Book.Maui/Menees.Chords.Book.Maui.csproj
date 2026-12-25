@@ -28,6 +28,7 @@
 		<DefineConstants Condition="'$(ChordBookBrowseProfile)' == 'true'">$(DefineConstants);CHORDBOOK_BROWSE_PROFILE</DefineConstants>
 	</PropertyGroup>
 	<ItemGroup Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+		<PackageReference Include="Menees.Common" />
 		<PackageReference Include="Microsoft.Identity.Client" />
 		<PackageReference Include="Microsoft.Identity.Client.Extensions.Msal" />
 		<PackageReference Include="Microsoft.Maui.Controls" />

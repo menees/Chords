@@ -194,6 +194,45 @@ public sealed class InstrumentSettingsTests
 	}
 
 	[TestMethod]
+	public async Task PreferredCapoSheetNumbersWrittenShapesInItsOwnKey()
+	{
+		var token = this.TestContext.CancellationToken;
+		var (session, service, _, _, device, _, guitar) = await CreateAsync(token);
+		Guid song = await session.CreateSongAsync("Two arrangements", [], [], "{key: B}\r\n[B]Concert [E]Change", device, token);
+		const string Shapes = "{key: B}\r\n{capo: 4}\r\n[G]Shapes [C]Change [D/F#]Bass";
+		string source = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".cho");
+		try
+		{
+			await File.WriteAllTextAsync(source, Shapes, token);
+			await session.ImportSongFilesAsync(song, [source], device, token);
+			var sheets = session.GetSongFiles(song);
+			Guid alternate = sheets.Single(file => !file.IsDefault).Id;
+			await service.SaveSongSettingsAsync(
+				service.GetSongSettings(song, guitar), new(CapoFret: 0, PreferredSongFileId: alternate), device, cancellationToken: token);
+
+			var chart = await session.GetPresentationAsync(song, activeInstrumentId: guitar, notationOverride: "Letter (Nashville)", cancellationToken: token);
+			chart.SongFileId.ShouldBe(alternate);
+			chart.OriginalKey.ShouldBe("B");
+			chart.Html!.ShouldContain(">G<span class=\"chord-secondary\"> (1)</span>");
+			chart.Html!.ShouldContain(">C<span class=\"chord-secondary\"> (4)</span>");
+			chart.Html!.ShouldContain(">D/F#<span class=\"chord-secondary\"> (5/7)</span>");
+			var shifted = await session.GetPresentationAsync(
+				song, activeInstrumentId: guitar, notationOverride: "Nashville", transposeOffset: 2, cancellationToken: token);
+			shifted.Html!.ShouldContain(">1</span>");
+			shifted.Html!.ShouldContain(">4</span>");
+			Guid defaultSheet = sheets.Single(file => file.IsDefault).Id;
+			var concert = await session.GetPresentationAsync(
+				song, activeInstrumentId: guitar, notationOverride: "Nashville", sheetOverride: defaultSheet, cancellationToken: token);
+			concert.Html!.ShouldContain(">1</span>");
+			(await session.GetSongFileEditAsync(song, alternate, token)).Text.ShouldBe(Shapes);
+		}
+		finally
+		{
+			File.Delete(source);
+		}
+	}
+
+	[TestMethod]
 	public async Task BassDefaultsToRaisingByTheInheritedCapoAndEntryChoiceLeavesOtherOccurrencesIntact()
 	{
 		var token = this.TestContext.CancellationToken;
@@ -520,7 +559,7 @@ public sealed class InstrumentSettingsTests
 		{
 			Guid device = Guid.NewGuid();
 			using FileSystemBookStore store = new(root);
-			BookLocation location = await store.CreateBookAsync("Locked", device, token);
+			BookLocation location = await store.CreateLegacyBookAsync("Locked", device, token);
 			BookApplicationSession session = new();
 			await session.ActivateAsync(store, location, token);
 			Guid song = await session.CreateSongAsync("Song", [], [], "{key: C}\r\n[C]Words", device, token);
@@ -636,7 +675,7 @@ public sealed class InstrumentSettingsTests
 	{
 		Guid device = Guid.NewGuid();
 		InMemoryBookStore store = new();
-		BookLocation location = await store.CreateBookAsync("Instruments", device, token);
+		BookLocation location = await store.CreateLegacyBookAsync("Instruments", device, token);
 		BookApplicationSession session = new();
 		await session.ActivateAsync(store, location, token);
 		Guid song = await session.CreateSongAsync("Song", [], [], "{key: C}\r\n[C]Words", device, token);

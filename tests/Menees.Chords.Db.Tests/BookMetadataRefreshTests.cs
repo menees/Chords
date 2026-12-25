@@ -84,7 +84,7 @@ public sealed class BookMetadataRefreshTests
 		CancellationToken token = this.TestContext.CancellationToken;
 		Guid device = Guid.NewGuid();
 		InMemoryBookStore store = new();
-		BookLocation location = await store.CreateBookAsync("Legacy metadata", device, token);
+		BookLocation location = await store.CreateLegacyBookAsync("Legacy metadata", device, token);
 		BookImportResult rejected = await BookImportService.CreateSongAsync(
 			store, location, "Retained title", ["Retained artist"], [], "{title: Retained title}\n[C]Original source", device, token);
 		if (includeHealthy)

@@ -58,6 +58,8 @@ public sealed partial class SongRow : INotifyPropertyChanged
 		set => this.SetProperty(ref this.isSelectionMode, value);
 	}
 
+	internal int SheetCount => this.song.ActiveFileCount + this.song.ArchivedFileCount + this.song.RecoveryFileCount;
+
 	internal string GetColumnText(SongColumn column) => column.GetText(this.song);
 
 	private void SetProperty(ref bool field, bool value, [CallerMemberName] string? propertyName = null)

@@ -76,7 +76,7 @@ internal static class NativeImportReviewSmoke
 		Guid songId = session.Database!.Songs.Single(song => song.Title == "Before bad file").Id;
 		SongEditDocument edit = await session.GetSongEditAsync(songId);
 		Guid copyId = await session.DuplicateSongFileAsync(songId, edit.FileId!.Value);
-		await session.SetSongFileArchivedAsync(songId, copyId, true);
+		Check(session.GetSongFiles(songId).Single(file => file.Id == copyId).IsArchived, "The extra version was not archived.");
 		await session.SaveSongEditAsync(edit, edit.Title, edit.Artists, edit.Tags, edit.Text + "\nCurrent edited sheet");
 		Guid expected = session.GetSongFiles(songId).Single(sheet => sheet.IsDefault).Id;
 		Check(session.GetSongFiles(songId).Count >= 2, "Default comparison fixture needs multiple sheets");

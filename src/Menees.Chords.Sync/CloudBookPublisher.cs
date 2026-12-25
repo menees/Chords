@@ -48,7 +48,7 @@ public static class CloudBookPublisher
 		}
 
 		// Detach the catalog because physical version filenames must not mutate the caller's confirmed merge.
-		ChordDatabase database = DatabaseJson.Deserialize(DatabaseJson.Serialize(comparison.Merge.Database));
+		ChordDatabase database = DatabaseJson.Deserialize(DatabaseJson.Serialize(comparison.Merge.CloudTarget ?? comparison.Merge.Database));
 		Dictionary<Guid, SongFile> previous = comparison.CloudDatabase.SongFiles.ToDictionary(file => file.Id);
 		Dictionary<Guid, CloudReplicaItem> assets = [];
 		foreach (SongFile file in database.SongFiles)

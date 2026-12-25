@@ -147,6 +147,43 @@ public sealed class DisplaySettingsTests
 	}
 
 	[TestMethod]
+	public async Task DisabledNotationUsesTheBookDefaultAndKeepsTheSavedSongChoice()
+	{
+		var token = this.TestContext.CancellationToken;
+		Guid device = Guid.NewGuid();
+		InMemoryBookStore store = new();
+		BookLocation location = await store.CreateBookAsync("Notation availability", device, token);
+		BookApplicationSession session = new();
+		await session.ActivateAsync(store, location, token);
+		const string Source = "{key: C}\n[G7]Words";
+		Guid song = await session.CreateSongAsync("Song", [], [], Source, device, token);
+		const string BookDefault = "Letter (Roman)";
+		const string SongNotation = "Nashville (Letter)";
+		await session.SaveDisplaySettingsAsync(null, new() { NotationSystem = BookDefault }, device, token);
+		await session.SaveSongDisplayOverrideAsync(song, new() { NotationSystem = SongNotation, FontSize = 24 }, device, token);
+		await session.ReloadAsync(token);
+
+		DeviceSettingsOverride deviceOverride = new() { Display = new() { NotationSystem = "Nashville" } };
+		HashSet<string> enabled = new(StringComparer.Ordinal) { "Nashville", "Roman" };
+		Task<BookSongPresentation> RenderAsync(string? quick = null)
+			=> session.GetPresentationAsync(song, null, null, null, quick, 0, null, null, deviceOverride, null, token, enabled);
+
+		DisplayProfile profile = session.GetDisplaySettings(song, deviceOverride, enabledNotations: enabled);
+		profile.NotationSystem.ShouldBe(BookDefault);
+		profile.FontSize.ShouldBe(24);
+		string fallback = (await RenderAsync()).Html!;
+		fallback.ShouldContain("G7<span class=\"chord-secondary\"> (V7)");
+		(await RenderAsync(BookDefault)).Html.ShouldBeSameAs(fallback);
+		(await RenderAsync("Roman")).Html!.ShouldContain(">V7</span>");
+
+		enabled.Add(SongNotation);
+		(await RenderAsync()).Html!.ShouldContain("5<sup class=\"chord-extension\">7</sup><span class=\"chord-secondary\"> (G7)");
+		session.Database!.Songs.Single().DisplayOverride!.NotationSystem.ShouldBe(SongNotation);
+		SettingsTransferService.Read(new SettingsTransferService(session).Export()).Display.NotationSystem.ShouldBe(BookDefault);
+		(await session.GetSongEditAsync(song, token)).Text.ShouldBe(Source);
+	}
+
+	[TestMethod]
 	public void InvalidDisplayValuesAreRejected()
 	{
 		Should.Throw<ArgumentException>(() => SongDisplaySettings.Validate(new() { FontSize = double.NaN }));

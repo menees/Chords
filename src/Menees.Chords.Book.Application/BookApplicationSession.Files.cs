@@ -18,7 +18,7 @@ public sealed partial class BookApplicationSession
 	{
 		SongFile[] files = [.. this.GetOrderedSongFiles(songId)];
 		Guid? defaultId = files.FirstOrDefault(file => !file.IsArchived && file.RecoveryVersion is null)?.Id;
-		return [.. files.Select(file => new SongFileCatalogItem(
+		SongFileCatalogItem[] result = [.. files.Select(file => new SongFileCatalogItem(
 			file.Id,
 			file.RelativePath,
 			file.MediaKind,
@@ -26,6 +26,20 @@ public sealed partial class BookApplicationSession
 			file.IsArchived,
 			file.RecoveryVersion is not null,
 			file.Id == defaultId))];
+		if (result.Length > 1)
+		{
+			var names = result.ToLookup(file => file.DisplayName, PortableManagedFileName.Comparer);
+			for (int index = 0; index < result.Length; index++)
+			{
+				SongFileCatalogItem file = result[index];
+				if (names[file.DisplayName].Count() > 1)
+				{
+					result[index] = file with { DisplayName = file.Name };
+				}
+			}
+		}
+
+		return result;
 	}
 
 	/// <summary>Captures a read-only comparison of two sheets belonging to the same song.</summary>
@@ -121,6 +135,12 @@ public sealed partial class BookApplicationSession
 			(database, now) =>
 			{
 				SongFile file = database.SongFiles.Single(item => item.SongId == songId && item.Id == fileId);
+				if (!archived && database.SchemaVersion == ChordDatabase.CurrentSchemaVersion
+					&& database.SongFiles.Any(other => other.SongId == songId && other.Id != fileId && !other.IsArchived && other.RecoveryVersion is null))
+				{
+					throw new InvalidOperationException("Use Compare Sheets to choose which chart to keep.");
+				}
+
 				file.IsArchived = archived;
 				if (!archived)
 				{
@@ -132,6 +152,44 @@ public sealed partial class BookApplicationSession
 			deviceId,
 			cancellationToken,
 			refreshSongs: true);
+
+	/// <summary>Restores a recovery sheet when no active chart exists, preserving its identity and authored bytes.</summary>
+	public Task RestoreRecoverySheetAsync(Guid songId, Guid fileId, Guid deviceId, CancellationToken cancellationToken = default)
+		=> this.MutateAssetsAsync(
+			async (database, write, now) =>
+			{
+				List<SongFile> sheets = [.. database.SongFiles.Where(file => file.SongId == songId)];
+				SongFile file = sheets.Single(item => item.Id == fileId);
+				if (file.RecoveryVersion is not { } recovery || sheets.Any(item => !item.IsArchived && item.RecoveryVersion is null))
+				{
+					throw new InvalidOperationException("Only a song without an active chart can restore a recovery sheet directly.");
+				}
+
+				var (store, location) = this.GetActiveBook();
+				await using Stream source = await store.OpenManagedAssetAsync(location, fileId, cancellationToken).ConfigureAwait(false);
+				var (hash, analysis, problem) = await SongFileContentReader.ReadAsync(
+					source, file.RelativePath, computeHash: true, cancellationToken).ConfigureAwait(false);
+				if (analysis is null || !StringComparer.OrdinalIgnoreCase.Equals(hash, file.ContentHash))
+				{
+					throw new BookStoreValidationException(problem ?? "The recovery sheet changed. Review Folder Changes before restoring it.");
+				}
+
+				if (file.RelativePath.StartsWith(RecoveryVersionProvenance.FileNamePrefix, StringComparison.Ordinal))
+				{
+					file.RelativePath = SongVersionComparisonService.GetRetainedPath(file, recovery, sheets, deleted: null);
+					write.VerifyOriginalAssets = true;
+					await write.RenameManagedAssetAsync(fileId, file.RelativePath, cancellationToken).ConfigureAwait(false);
+				}
+
+				file.IsArchived = false;
+				file.RecoveryVersion = null;
+				file.SavedVersion = null;
+				file.Revision = NextRevision(file.Revision, deviceId, now);
+				SongVersionComparisonService.UpdateActiveChart(database, file, analysis, deviceId, now);
+			},
+			deviceId,
+			cancellationToken,
+			refreshSongId: songId);
 
 	/// <summary>Renames a sheet while retaining its permanent ID, extension, and source bytes.</summary>
 	public Task RenameSongFileAsync(Guid songId, Guid fileId, string name, Guid deviceId, CancellationToken cancellationToken = default)
@@ -236,6 +294,7 @@ public sealed partial class BookApplicationSession
 					SourceFormat = source.SourceFormat,
 					TextEncoding = source.TextEncoding,
 					ByteOrderMark = source.ByteOrderMark,
+					IsArchived = duplicate && database.SchemaVersion == ChordDatabase.CurrentSchemaVersion,
 					DisplayPriority = int.MinValue,
 					ContentHash = source.ContentHash,
 					ObservedLength = source.ObservedLength,

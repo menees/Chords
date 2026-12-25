@@ -205,6 +205,10 @@ internal static class Program
 				InMemoryBookStore comparisonStore = new();
 				Guid comparisonDevice = Guid.NewGuid();
 				BookLocation comparisonBook = await comparisonStore.CreateBookAsync("Disposable comparison", comparisonDevice);
+				string empty = await comparisonStore.ReadDatabaseJsonAsync(comparisonBook);
+				ChordDatabase legacy = DatabaseJson.Deserialize(empty);
+				legacy.SchemaVersion = ChordDatabase.LegacySchemaVersion;
+				await comparisonStore.CommitMetadataAsync(comparisonBook, empty, legacy);
 				BookApplicationSession comparisonSession = new();
 				await comparisonSession.ActivateAsync(comparisonStore, comparisonBook);
 				string leftText = "Left source\r\n<script>window.comparisonInjected=true</script>\n[C]Shared\nOld line\n";

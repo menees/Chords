@@ -11,6 +11,8 @@ using static SetlistSmoke.SmokeMauiApp;
 using MauiCollection = Microsoft.Maui.Controls.CollectionView;
 using MauiGrid = Microsoft.Maui.Controls.Grid;
 using MauiWebView = Microsoft.Maui.Controls.WebView;
+using NativeMenuFlyout = Microsoft.UI.Xaml.Controls.MenuFlyout;
+using NativeMenuItem = Microsoft.UI.Xaml.Controls.MenuFlyoutItem;
 using NativeWebView = Microsoft.UI.Xaml.Controls.WebView2;
 
 namespace SetlistSmoke;
@@ -31,6 +33,8 @@ internal static class NativeSongBrowserSmoke
 		await application.ActivateAsync(store, book);
 		Guid maybe = await application.CreateSongAsync("Maybe", ["Synthetic Artist"], ["Acoustic"],
 			$"{{key: F#m}}\n{{meta: bpm 64}}\n{{capo: 2}}\n[F#m]Maybe original\n{ChartUrl}", device);
+		Guid valley = await application.CreateSongAsync("Valley Of Worship", ["Synthetic Artist"], ["Christian"],
+			"{key: A}\n[A]Original fixture", device);
 		string before = await store.ReadDatabaseJsonAsync(book);
 		ChordDatabase database = DatabaseJson.Deserialize(before);
 		for (int index = 0; index < 720; index++)
@@ -55,6 +59,7 @@ internal static class NativeSongBrowserSmoke
 		try
 		{
 			await session.OpenAsync(store.GetDirectory(book));
+			Guid groupedTab = await session.SaveCustomTabAsync(new(null, "Christian", "tag:Christian OR title:\"Scroll fixture\"", "title"));
 			MainPage page = new(session, new NoPicker(), metronome);
 			NavigationPage.SetHasNavigationBar(page, false);
 			NavigationPage navigation = new(page);
@@ -66,13 +71,18 @@ internal static class NativeSongBrowserSmoke
 			await WaitAsync(() => page.FindByName<MauiWebView>("SongViewer").Handler?.PlatformView is NativeWebView { CoreWebView2: not null });
 			Check(!page.FindByName<MauiGrid>("PerformanceSurface").IsVisible, "Browser warm-up displayed a chart");
 			Program.Trace("WebView2 initialized while the song list was still visible");
+			Call(page, "RefreshCustomTabs", groupedTab);
+			await VerifyFirstEditAsync(page, session, valley);
+			page.FindByName<BookTabs>("ManagementTabs").SelectedIndex = 0;
 			await VerifyColumnsAsync(page);
 			await VerifyJumpsAsync(page, session, maybe);
-			foreach (bool grouped in new[] { true, false })
+			Guid christian = await session.SaveCustomTabAsync(new(null, "Flat Christian", "tag:Acoustic OR title:\"Scroll fixture\"", null));
+			foreach ((bool grouped, Guid? tab) in new (bool, Guid?)[] { (true, null), (false, null), (false, christian) })
 			{
-				session.SaveViewSort("Songs", grouped ? new() : new("title", true));
+				if (tab is Guid id) Call(page, "RefreshCustomTabs", id);
+				else session.SaveViewSort("Songs", grouped ? new() : new("title", true));
 				Call(page, "ApplyFilter", string.Empty);
-				await VerifySelectionAsync(page, session);
+				if (tab is null) await VerifySelectionAsync(page, session);
 				MauiCollection list = page.FindByName<MauiCollection>("SongList");
 				Check(list.IsGrouped == grouped, "Scroll fixture did not switch grouping");
 				SongRow row = Rows(page).Single(song => song.Id == maybe);
@@ -81,6 +91,13 @@ internal static class NativeSongBrowserSmoke
 				await WaitAsync(() => Scroll(list).VerticalOffset > 1000);
 				await Task.Delay(150);
 				var anchor = VisibleAnchor(list);
+				if (anchor.Y >= -2)
+				{
+					ScrollViewer scroll = Scroll(list);
+					scroll.ChangeView(null, scroll.VerticalOffset + anchor.Y + 5, null, disableAnimation: true);
+					await WaitAsync(() => VisibleAnchor(list).Y < -2);
+					anchor = VisibleAnchor(list);
+				}
 
 				await OpenAsync(page, list, row);
 				Check(page.FindByName<HorizontalStackLayout>("QuickDisplayControls").IsVisible, "Text chart lost its display controls");
@@ -93,25 +110,17 @@ internal static class NativeSongBrowserSmoke
 				await VerifyWebViewBackAsync(page);
 				await ReturnedAsync(page, list, anchor);
 				await OpenAsync(page, list, row);
-				Task editing = (Task)Call(page, "ManageSongAsync", maybe, "Edit Song")!;
-
-				await WaitAsync(() => page.Navigation.NavigationStack.LastOrDefault() is SongEditorPage { Handler: not null });
-				SongEditorPage editor = (SongEditorPage)page.Navigation.NavigationStack.Last();
-				await WaitAsync(() => (bool)typeof(SongEditorPage).GetField("ready", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(editor)!);
-				ISongTextEditor text = (ISongTextEditor)typeof(SongEditorPage).GetField("editor", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(editor)!;
-				string updated = grouped ? "[G]Maybe edited in grouped view" : "[D]Maybe edited in flat view";
-				await text.ReplaceTextAsync(updated);
-				typeof(SongEditorPage).GetMethod("HandleSave", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(editor, [null, EventArgs.Empty]);
-				await editing.WaitAsync(TimeSpan.FromSeconds(15));
-				await WaitAsync(() => (bool)Field(page, "viewerReady")!);
-				Check(page.FindByName<MauiGrid>("PerformanceSurface").IsVisible, "Save did not return to the open song");
-				Check((await session.GetSongEditAsync(maybe)).Text == updated, "Scroll test did not save actual source edits");
+				string updated = tab.HasValue ? "[A]Maybe edited on Christian tab" :
+					grouped ? "[G]Maybe edited in grouped view" : "[D]Maybe edited in flat view";
+				await SaveSourceAsync(page, session, maybe, updated);
 				Call(page, "TryNavigateBack");
 				await ReturnedAsync(page, list, anchor);
 				Check(page.FindByName<Microsoft.Maui.Controls.SearchBar>("SongSearch").Text is null or "", "Save changed the search");
 				Check(list.IsGrouped == grouped, "Save changed view sorting/grouping");
-				await CaptureAsync(page, grouped ? "browser-return-grouped.png" : "browser-return-flat.png");
-				Program.Trace($"{(grouped ? "Grouped" : "Flat")} browser return after source Save: {anchor.Y:F1} -> {AnchorY(list, anchor.Id):F1} (visible row Y)");
+				await CaptureAsync(page, tab.HasValue ? "browser-return-christian.png" :
+					grouped ? "browser-return-grouped.png" : "browser-return-flat.png");
+				string view = tab.HasValue ? "Christian saved tab" : grouped ? "Grouped" : "Flat";
+				Program.Trace($"{view} browser return after source Save: {anchor.Y:F1} -> {AnchorY(list, anchor.Id):F1} (visible row Y)");
 				row = Rows(page).Single(song => song.Id == maybe);
 				await OpenAsync(page, list, row);
 				Call(page, "TryNavigateBack");
@@ -121,6 +130,8 @@ internal static class NativeSongBrowserSmoke
 				Check(Scroll(list).VerticalOffset < 1, "An old restoration overrode a newer search");
 				page.FindByName<Microsoft.Maui.Controls.SearchBar>("SongSearch").Text = string.Empty;
 			}
+			await VerifyRecentPromotionAsync(page, session, maybe);
+			await VerifySheetViewingAsync(page, session, maybe);
 			string pdfPath = Path.Combine(AppContext.BaseDirectory, "PDF Back fixture.pdf");
 			await File.WriteAllBytesAsync(pdfPath, SyntheticPdf.Create(2));
 			await session.ImportAsync([pdfPath]);
@@ -150,6 +161,7 @@ internal static class NativeSongBrowserSmoke
 			Check(display.IsVisible, "Returning to a text chart did not restore its display controls");
 			await VerifyWebViewBackAsync(page);
 			Program.Trace("PDF-only toolbar, resize, Page Up/Down, WebView Back and restored text controls passed");
+			await VerifyRestoreAsync(page, session, application, store, book);
 			session.FlushRecentHistory();
 		}
 		finally
@@ -164,6 +176,179 @@ internal static class NativeSongBrowserSmoke
 			}
 		}
 		Program.Trace("Browser viewport, real source Save/return, grouped/flat and stale-search cancellation passed");
+	}
+
+	private static async Task VerifyRecentPromotionAsync(MainPage page, BookSession session, Guid songId)
+	{
+		foreach (Guid id in Rows(page).Where(song => song.Id != songId).Take(35).Select(song => song.Id))
+		{
+			session.RecordSongAccess(id);
+		}
+
+		var tabs = page.FindByName<BookTabs>("ManagementTabs");
+		tabs.SelectedIndex = 2;
+		var list = page.FindByName<MauiCollection>("SongList");
+		SongRow target = Rows(page).Single(song => song.Id == songId);
+		var group = ((IReadOnlyList<SongGroup>)Field(page, "songGroups")!).Single();
+		list.ScrollTo(target, group, ScrollToPosition.Center, animate: false);
+		await WaitAsync(() => Scroll(list).VerticalOffset > 200);
+		await OpenAsync(page, list, target);
+		await WaitAsync(() => session.SearchRecentSongs(null, false)[0].Id == songId);
+		Call(page, "TryNavigateBack");
+		await WaitAsync(() => Rows(page)[0].Id == songId && Scroll(list).VerticalOffset < 1
+			&& NativeRows(list).Any(row => row.Id == songId && row.Y >= 0 && row.Y < Scroll(list).ViewportHeight));
+		Check(Rows(page).Count(song => song.Id == songId) == 1, "Opening from Recent duplicated the song.");
+		await CaptureAsync(page, "browser-recent-promoted.png");
+		tabs.SelectedIndex = 0;
+		Program.Trace("A song opened from the bottom of Recent was visible at the top after Back");
+	}
+
+	private static async Task VerifySheetViewingAsync(MainPage page, BookSession session, Guid songId)
+	{
+		string text = Path.Combine(AppContext.BaseDirectory, "Maybe Guitar Shapes.cho");
+		string pdf = Path.Combine(AppContext.BaseDirectory, "Maybe Scan.pdf");
+		await File.WriteAllTextAsync(text, "{key: B}\r\n{capo: 4}\r\n[G]Guitar shapes");
+		await File.WriteAllBytesAsync(pdf, SyntheticPdf.Create(2));
+		var review = await session.ReviewImportAsync([text, pdf]);
+		using (review)
+		{
+			await session.ApplyImportAsync(review, review.Items.Select(item => new BookImportDecision(item.Id, BookImportAction.ImportNewSong)).ToArray());
+		}
+		Guid original = session.GetSongFiles(songId).Single().Id;
+		Guid shapes = session.Database!.SongFiles.Single(file => file.RelativePath.StartsWith("Maybe Guitar Shapes ", StringComparison.Ordinal)).Id;
+		Guid scan = session.Database.SongFiles.Single(file => file.MediaKind == MediaKind.Pdf).Id;
+		foreach (Guid id in new[] { shapes, scan })
+		{
+			Guid owner = session.Database.SongFiles.Single(file => file.Id == id).SongId;
+			await session.DuplicateSongFileAsync(owner, id);
+			if (id == scan) await session.DuplicateSongFileAsync(owner, id);
+		}
+
+		Call(page, "RefreshCatalogAfterEdit", "Arrangements and archived versions imported", true);
+		string catalogPath = Path.Combine(session.DirectoryPath!, "database.json");
+		string before = await File.ReadAllTextAsync(catalogPath);
+		var list = page.FindByName<MauiCollection>("SongList");
+		await OpenAsync(page, list, Rows(page).Single(song => song.Id == songId));
+		Check(page.FindByName<FluentIconSplitButton>("PerformanceSheetButton") is null, "The old sheet switcher remains.");
+		Check(((DocumentPositionKey?)Field(page, "currentPositionKey"))?.FileId == original, "Opened the wrong chart.");
+		var single = await OpenSheetMenuAsync(page, "Manage Sheet");
+		Check(!single.FindByName<FluentIconButton>("preview").IsVisible && !single.FindByName<FluentIconButton>("compare").IsVisible
+			&& !single.FindByName<FluentIconButton>("restore").IsVisible && !single.FindByName<FluentIconButton>("delete").IsVisible,
+			"A single active sheet offered an unavailable action");
+		ClickBack(single);
+		await WaitAsync(() => !(bool)Field(page, "bookMutationInProgress")!);
+		Call(page, "TryNavigateBack");
+		foreach (Guid id in new[] { shapes, scan })
+		{
+			Guid owner = session.Database.SongFiles.Single(file => file.Id == id).SongId;
+			await OpenAsync(page, list, Rows(page).Single(song => song.Id == owner));
+			Check(((DocumentPositionKey?)Field(page, "currentPositionKey"))?.FileId == id, "Opened the wrong arrangement.");
+			var sheets = await OpenSheetMenuAsync(page, "Manage Sheets");
+			var sheetList = sheets.FindByName<MauiCollection>("files");
+			var preview = sheets.FindByName<FluentIconButton>("preview");
+			var compare = sheets.FindByName<FluentIconButton>("compare");
+			var restore = sheets.FindByName<FluentIconButton>("restore");
+			var delete = sheets.FindByName<FluentIconButton>("delete");
+			var toolbar = sheets.FindByName<FlexLayout>("actions").Children;
+			Check(preview.IsVisible && !preview.IsEnabled && preview.Icon == "ReadingList"
+				&& toolbar.IndexOf(preview) + 1 == toolbar.IndexOf(restore),
+				"Preview must be visible before Restore and disabled until selected.");
+			Check(compare.IsVisible == (id == shapes) && !restore.IsVisible && !delete.IsVisible,
+				"Only a two-sheet pair can be compared without a selection");
+			sheetList.SelectedItem = sheetList.ItemsSource.Cast<SongFileRow>().Single(row => row.Id == id);
+			Check(compare.IsVisible && compare.IsEnabled && !restore.IsVisible && !delete.IsVisible,
+				"The active sheet offered Restore or Delete, or omitted Compare");
+			sheetList.SelectedItem = sheetList.ItemsSource.Cast<SongFileRow>().First(row => row.IsUserArchived);
+			Check(preview.IsEnabled && compare.IsVisible && delete.IsVisible && delete.IsEnabled && !restore.IsVisible,
+				"An archived alternate should offer Preview, Compare and Delete while the active chart remains");
+			if (id == shapes) await CaptureAsync(sheets, "sheet-preview-action.png");
+			((IButtonController)preview).SendClicked();
+			await WaitAsync(() => page.Navigation.NavigationStack.LastOrDefault() is ContentPage { Title: "Preview Sheet", Handler: not null });
+			var previewPage = (ContentPage)page.Navigation.NavigationStack.Last();
+			var web = ((MauiGrid)previewPage.Content).Children.OfType<MauiWebView>().Single();
+			await WaitAsync(() => web.Handler?.PlatformView is NativeWebView);
+			var browser = (NativeWebView)web.Handler!.PlatformView!;
+			await WaitAsync(() => browser.CoreWebView2 is not null);
+			await WaitForScriptAsync(browser, id == shapes ? "document.body.textContent.includes('Guitar shapes')"
+				: "document.querySelector('#count')?.textContent.includes('2')", "true");
+			var status = ((MauiGrid)previewPage.Content).Children.OfType<Microsoft.Maui.Controls.Label>().Single();
+			await WaitAsync(() => !status.IsVisible);
+			using (FileStream capture = File.Create(Path.Combine(AppContext.BaseDirectory, id == shapes ? "sheet-preview-text.png" : "sheet-preview-pdf.png")))
+				await browser.CoreWebView2.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, capture.AsRandomAccessStream());
+			ClickBack(previewPage);
+			await WaitAsync(() => page.Navigation.NavigationStack.LastOrDefault() == sheets);
+			Check(((SongFileRow)sheetList.SelectedItem).IsUserArchived, "Preview changed the management selection.");
+			ClickBack(sheets);
+			await WaitAsync(() => !(bool)Field(page, "bookMutationInProgress")!);
+			Call(page, "TryNavigateBack");
+		}
+		Check(await File.ReadAllTextAsync(catalogPath) == before, "Viewing separate arrangements changed the catalog.");
+		Program.Trace("Single and multiple sheet menus, native tooltips, archived text and PDF previews, and unchanged catalog passed");
+	}
+
+	private static async Task VerifyRestoreAsync(
+		MainPage page, BookSession session, BookApplicationSession application, FileSystemBookStore store, BookLocation book)
+	{
+		Guid archived = await session.CreateSongAsync("Archived fixture", [], [], "Restored fixture");
+		await session.SetSongFileArchivedAsync(archived, session.GetSongFiles(archived).Single().Id, true);
+		Guid recovered = await session.CreateSongAsync("Recovery fixture", [], [], "Restored fixture");
+		Guid fileId = session.GetSongFiles(recovered).Single().Id;
+		await session.RenameSongFileAsync(recovered, fileId, "Recovered Recovery fixture");
+		string before = await store.ReadDatabaseJsonAsync(book);
+		ChordDatabase database = DatabaseJson.Deserialize(before);
+		SongFile file = database.SongFiles.Single(item => item.Id == fileId);
+		file.IsArchived = true;
+		file.RecoveryVersion = new() { OriginalConflictingFileId = fileId, WinningFileId = fileId, RecoveredFromSyncUtc = DateTimeOffset.UtcNow };
+		await store.CommitMetadataAsync(book, before, DatabaseJson.Serialize(database));
+		await application.ReloadAsync();
+		Call(page, "RefreshCatalogAfterEdit", "Restore fixtures added", true);
+		await VerifyRestoredChartAsync(page, session, archived);
+		await VerifyRestoredChartAsync(page, session, recovered);
+		Program.Trace("Archived-only and recovery-only songs restored their charts without a comparison");
+	}
+
+	private static async Task VerifyRestoredChartAsync(MainPage page, BookSession session, Guid id)
+	{
+		await OpenAsync(page, page.FindByName<MauiCollection>("SongList"), Rows(page).Single(song => song.Id == id));
+		var browser = (NativeWebView)page.FindByName<MauiWebView>("SongViewer").Handler!.PlatformView!;
+		await WaitForScriptAsync(browser, "document.body.textContent.includes('This song has no active file.')", "true");
+		var sheets = await OpenSheetMenuAsync(page, "Manage Sheet");
+		var restore = sheets.FindByName<FluentIconButton>("restore");
+		var delete = sheets.FindByName<FluentIconButton>("delete");
+		Check(!restore.IsVisible && !delete.IsVisible, "Restore or Delete appeared without a selection");
+		var list = sheets.FindByName<MauiCollection>("files");
+		list.SelectedItem = list.ItemsSource.Cast<SongFileRow>().Single();
+		Check(restore.IsVisible && restore.IsEnabled && restore.Description == "Restore" && delete.IsVisible
+			&& !sheets.FindByName<FluentIconButton>("compare").IsVisible, "The only sheet could not be restored");
+		((IButtonController)restore).SendClicked();
+		await WaitAsync(() => !restore.IsVisible && !delete.IsVisible && session.GetSongFiles(id).Single().IsDefault);
+		ClickBack(sheets);
+		await WaitAsync(() => !(bool)Field(page, "bookMutationInProgress")! && (bool)Field(page, "viewerReady")!);
+		await WaitForScriptAsync(browser, "document.body.textContent.includes('Restored fixture')", "true");
+		Call(page, "TryNavigateBack");
+		Check(!session.GetSongFiles(id).Single().DisplayName.StartsWith("Recovered ", StringComparison.Ordinal),
+			"Restore left the recovery filename prefix");
+	}
+
+	private static async Task<SongFilesPage> OpenSheetMenuAsync(MainPage page, string title)
+	{
+		var button = page.FindByName<FluentIconSplitButton>("PerformanceSongButton");
+		var native = (SplitButton)button.Handler!.PlatformView!;
+		var items = ((NativeMenuFlyout)native.Flyout).Items.Cast<NativeMenuItem>().ToArray();
+		Check(items.Select(item => item.Text).SequenceEqual(new[] { "Performance Settings", "Display Settings", title })
+			&& items.All(item => ToolTipService.GetToolTip(item) is null), "Wrong song menu or redundant tooltips");
+		button.MenuItems.Single(action => action.Text == title).Invoke();
+		await WaitAsync(() => page.Navigation.NavigationStack.LastOrDefault() is SongFilesPage { Handler: not null });
+		var sheets = (SongFilesPage)page.Navigation.NavigationStack.Last();
+		Check(sheets.Title == title && sheets.FindByName<Microsoft.Maui.Controls.Label>("heading").Text.EndsWith(" — " + title, StringComparison.Ordinal),
+			"Sheet page title did not match the menu");
+		return sheets;
+	}
+
+	private static void ClickBack(ContentPage page)
+	{
+		var header = ((MauiGrid)page.Content).Children.OfType<ScreenHeader>().Single();
+		((IButtonController)header.Children.OfType<FluentIconButton>().Single(button => button.Description == "Back")).SendClicked();
 	}
 
 	internal static async Task VerifyColdViewerAsync(Microsoft.Maui.Controls.Window window)
@@ -567,7 +752,7 @@ internal static class NativeSongBrowserSmoke
 		var timer = System.Diagnostics.Stopwatch.StartNew();
 		((IButtonController)select).SendClicked();
 		timer.Stop();
-		Check(list.SelectedItems.Count == 721 && Rows(page).All(row => row.IsSelected), "Select All missed unrealized rows");
+		Check(list.SelectedItems.Count == 722 && Rows(page).All(row => row.IsSelected), "Select All missed unrealized rows");
 		Check(notifications == 1, "Large Select All emitted per-song notifications");
 		Program.Trace($"Select {list.SelectedItems.Count} songs in {timer.Elapsed.TotalMilliseconds:F1} ms, {notifications} notification");
 		page.Window.Width = 480;
@@ -594,6 +779,68 @@ internal static class NativeSongBrowserSmoke
 	private static IReadOnlyList<SongRow> Rows(MainPage page) => (IReadOnlyList<SongRow>)Field(page, "visibleSongs")!;
 	private static ScrollViewer Scroll(MauiCollection view)
 		=> Descendants((FrameworkElement)view.Handler!.PlatformView!).OfType<ScrollViewer>().First();
+	private static async Task VerifyFirstEditAsync(MainPage page, BookSession session, Guid songId)
+	{
+		MauiCollection list = page.FindByName<MauiCollection>("SongList");
+		SongRow row = Rows(page).Single(song => song.Id == songId);
+		SongGroup group = ((IReadOnlyList<SongGroup>)Field(page, "songGroups")!).Single(item => item.Contains(row));
+		Check(list.IsGrouped && group.Key == "V", "Expected the grouped Christian tab");
+		list.ScrollTo(row, group, ScrollToPosition.Center, animate: false);
+		await WaitAsync(() => Scroll(list).VerticalOffset > 1000 && NativeRows(list).Any(item =>
+			item.Id == songId && item.Y > 0 && item.Y + item.Height <= Scroll(list).ViewportHeight));
+		await Task.Delay(150);
+		var anchor = VisibleAnchor(list);
+		Program.Trace($"First Christian edit at offset {Scroll(list).VerticalOffset:F1}, anchor Y {anchor.Y:F1}");
+		var native = (ListViewBase)list.Handler!.PlatformView!;
+		foreach (bool delayed in new[] { false, true })
+		{
+			var selected = Descendants(native).OfType<ListViewItem>().Single(item =>
+				item.Content is Microsoft.Maui.Controls.Platform.ItemTemplateContext { Item: SongRow song } && song.Id == songId);
+			selected.Focus(FocusState.Programmatic);
+			selected.IsSelected = true;
+			await WaitAsync(() => (bool)Field(page, "viewerReady")!);
+			await SaveSourceAsync(page, session, songId, delayed ? "{key: A}\n[A]Second edit" : "{key: A}\n[A]First edit");
+
+			var header = page.FindByName<ScreenHeader>("PerformanceHeader");
+			var back = header.Children.OfType<FluentIconButton>().Single(button => button.Description == "Back");
+			if (delayed)
+			{
+				// Simulate a reset to A while the returning list has no usable viewport.
+				native.Height = 0;
+			}
+
+			((IButtonController)back).SendClicked();
+			if (delayed)
+			{
+				await WaitAsync(() => native.ActualHeight == 0);
+				Scroll(list).ChangeView(null, 0, null, disableAnimation: true);
+				await Task.Delay(300);
+				Check(Scroll(list).VerticalOffset < 1, "Delayed return did not start at the top");
+				native.Height = double.NaN;
+			}
+
+			await ReturnedAsync(page, list, anchor);
+			Program.Trace($"Christian Save and Back (delayed layout: {delayed}) restored anchor Y {AnchorY(list, anchor.Id):F1}");
+		}
+	}
+
+	private static async Task SaveSourceAsync(MainPage page, BookSession session, Guid songId, string updated)
+	{
+		typeof(FluentIconSplitButton).GetMethod("Invoke", BindingFlags.Instance | BindingFlags.NonPublic)!
+			.Invoke(page.FindByName<FluentIconSplitButton>("PerformanceSongButton"), null);
+		await WaitAsync(() => page.Navigation.NavigationStack.LastOrDefault() is SongEditorPage { Handler: not null });
+		SongEditorPage editor = (SongEditorPage)page.Navigation.NavigationStack.Last();
+		const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
+		await WaitAsync(() => (bool)typeof(SongEditorPage).GetField("ready", fields)!.GetValue(editor)!);
+		var text = (ISongTextEditor)typeof(SongEditorPage).GetField("editor", fields)!.GetValue(editor)!;
+		await text.ReplaceTextAsync(updated);
+		((IButtonController)editor.FindByName<FluentIconButton>("saveButton")).SendClicked();
+		Check(await editor.Completion.WaitAsync(TimeSpan.FromSeconds(15)), "Source edit did not save");
+		await WaitAsync(() => (bool)Field(page, "viewerReady")! && !(bool)Field(page, "bookMutationInProgress")!);
+		Check(page.FindByName<MauiGrid>("PerformanceSurface").IsVisible, "Save did not return to the open song");
+		Check((await session.GetSongEditAsync(songId)).Text == updated, "Scroll test did not save actual source edits");
+	}
+
 	private static async Task OpenAsync(MainPage page, MauiCollection list, SongRow row)
 	{
 		list.UpdateSelectedItems([row]);
@@ -610,9 +857,20 @@ internal static class NativeSongBrowserSmoke
 				item.TransformToVisual(Scroll(list)).TransformPoint(new(0, 0)).Y, item.ActualHeight));
 	private static async Task ReturnedAsync(MainPage page, MauiCollection list, (Guid Id, double Y) anchor)
 	{
-		await WaitAsync(() => page.FindByName<MauiGrid>("ManagementSurface").IsVisible
-			&& NativeRows(list).Any(pair => pair.Id == anchor.Id && Math.Abs(pair.Y - anchor.Y) < 1));
+		try
+		{
+			await WaitAsync(() => page.FindByName<MauiGrid>("ManagementSurface").IsVisible
+				&& NativeRows(list).Any(pair => pair.Id == anchor.Id && Math.Abs(pair.Y - anchor.Y) < 1));
+		}
+		catch (Exception error)
+		{
+			var row = NativeRows(list).Where(pair => pair.Id == anchor.Id).Select(pair => (double?)pair.Y).FirstOrDefault();
+			throw new InvalidOperationException(
+				$"Browser anchor missed after Back. Expected Y {anchor.Y:F1}, actual Y {row:F1}, scroll offset {Scroll(list).VerticalOffset:F1}.", error);
+		}
+
 		await Task.Delay(300);
-		Check(Math.Abs(AnchorY(list, anchor.Id) - anchor.Y) < 1, "Browser row anchor drifted after restoration");
+		Check(NativeRows(list).Any(pair => pair.Id == anchor.Id && Math.Abs(pair.Y - anchor.Y) < 1),
+			"Browser row anchor drifted after restoration");
 	}
 }

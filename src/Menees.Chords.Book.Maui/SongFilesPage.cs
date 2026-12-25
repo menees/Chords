@@ -1,6 +1,7 @@
 #region Using Directives
 
 using Menees.Chords.Book.Maui.Services;
+using Menees.Chords.Db;
 
 #endregion
 
@@ -10,8 +11,11 @@ public sealed partial class SongFilesPage : ContentPage
 {
 	#region Private Data
 
-	private const double DisabledActionOpacity = 0.4;
+	internal const string SingleSheetTitle = "Manage Sheet";
+	internal const string MultipleSheetsTitle = "Manage Sheets";
+
 	private readonly Guid songId;
+	private readonly string songTitle;
 	private readonly BookSession session;
 	private readonly IWindowsPicker picker;
 	private readonly TaskCompletionSource<bool> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -30,22 +34,13 @@ public sealed partial class SongFilesPage : ContentPage
 		this.picker = picker;
 		this.InitializeComponent();
 		this.reveal.IsVisible = OperatingSystem.IsWindows();
-		bool hasDestination = session.Database!.Songs.Any(song => song.Id != songId && !song.IsArchived);
-		FluentMenuItem[] copyMenu =
-		[
-			new("Duplicate Sheet", () => this.HandleDuplicate(this, EventArgs.Empty)),
-			new(
-				"Copy To Another Song…",
-				() => this.HandleCopyToSong(this, EventArgs.Empty),
-				"Copy the selected sheet to another song in this book",
-				IsEnabled: hasDestination),
-		];
-		this.copy.MenuItems = copyMenu;
-		this.heading.Text = session.Database!.Songs.Single(song => song.Id == songId).Title + " — Sheets";
+		this.songTitle = session.Database!.Songs.Single(song => song.Id == songId).Title;
 		this.Refresh();
 	}
 
 	public Task<bool> Completion => this.completion.Task;
+
+	internal static string GetTitle(int count) => count == 1 ? SingleSheetTitle : MultipleSheetsTitle;
 
 	#endregion
 
@@ -64,7 +59,11 @@ public sealed partial class SongFilesPage : ContentPage
 	private void Refresh(Guid? selectedId = null)
 	{
 		this.rows = [.. this.session.GetSongFiles(this.songId).Select(file => new SongFileRow(file))];
+		this.Title = GetTitle(this.rows.Count);
+		this.heading.Text = this.songTitle + " — " + this.Title;
+		this.preview.IsVisible = this.rows.Count > 1;
 		this.files.ItemsSource = this.rows;
+		this.status.Text ??= this.rows.Count > 1 ? "Use Compare Sheets to review an archived or recovered version." : null;
 		this.files.SelectedItem = this.rows.FirstOrDefault(file => file.Id == selectedId);
 		this.UpdateActions();
 	}
@@ -74,60 +73,14 @@ public sealed partial class SongFilesPage : ContentPage
 	private void UpdateActions()
 	{
 		SongFileRow? selected = this.files.SelectedItem as SongFileRow;
-		int index = selected is null ? -1 : this.rows.IndexOf(selected);
-		this.add.IsEnabled = !this.session.Database!.Songs.Single(song => song.Id == this.songId).IsArchived;
-		this.copy.IsEnabled = selected is not null;
-		this.prefer.IsEnabled = selected is { IsArchived: false } && index > 0;
-		this.compare.IsEnabled = this.rows.Count == 2 || (selected is not null && this.rows.Count > 2);
-		this.compare.Opacity = this.compare.IsEnabled ? 1 : DisabledActionOpacity;
+		this.preview.IsEnabled = this.preview.IsVisible && selected is not null;
+		this.compare.IsVisible = this.compare.IsEnabled = this.rows.Count == 2 || (selected is not null && this.rows.Count > 2);
 		this.edit.IsEnabled = selected is { CanEdit: true };
-		this.up.IsEnabled = index > 0;
-		this.down.IsEnabled = index >= 0 && index + 1 < this.rows.Count;
 		this.rename.IsEnabled = selected is not null;
 		this.reveal.IsEnabled = selected is not null && this.session.DirectoryPath is not null;
-		this.archive.IsEnabled = selected is { IsRecoveryVersion: false };
-		this.archive.SetIcon(
-			selected is { IsArchived: true } ? "ArchiveArrowBack" : "Archive",
-			selected is { IsArchived: true } ? "Restore" : "Archive");
-		this.delete.IsEnabled = selected is { IsArchived: true };
+		this.restore.IsVisible = this.restore.IsEnabled = selected is not null && this.rows.All(row => row.IsArchived || row.IsRecoveryVersion);
+		this.delete.IsVisible = this.delete.IsEnabled = selected is { IsArchived: true };
 	}
-
-	private async void HandleAdd(object? sender, EventArgs e)
-		=> await this.RunAsync(async () =>
-		{
-			IReadOnlyList<string> paths = await this.picker.PickFilesAsync(CancellationToken.None).ConfigureAwait(true);
-			int count = paths.Count == 0 ? 0 : await this.session.ImportSongFilesAsync(this.songId, paths).ConfigureAwait(true);
-			this.status.Text = $"Added {count:N0} sheet(s). Identical content already in this song is skipped, including archived sheets.";
-			return count > 0;
-		}).ConfigureAwait(true);
-
-	private async void HandleDuplicate(object? sender, EventArgs e)
-	{
-		Guid? duplicateId = null;
-		await this.RunAsync(
-			async () =>
-			{
-				SongFileRow selected = (SongFileRow)this.files.SelectedItem;
-				duplicateId = await this.session.DuplicateSongFileAsync(this.songId, selected.Id).ConfigureAwait(true);
-				this.status.Text = "Sheet duplicated.";
-				return true;
-			},
-			() => duplicateId).ConfigureAwait(true);
-	}
-
-	private async void HandleCopyToSong(object? sender, EventArgs e)
-		=> await this.RunAsync(async () =>
-		{
-			SongFileRow selected = (SongFileRow)this.files.SelectedItem;
-			SheetCopyPage.Destination? destination = await SheetCopyPage.ChooseAsync(this, this.session, this.songId, selected.Name).ConfigureAwait(true);
-			if (destination is not null)
-			{
-				await this.session.CopySongFileToSongAsync(this.songId, selected.Id, destination.Id).ConfigureAwait(true);
-				this.status.Text = $"Copied {selected.Name} to {destination.Title}.";
-			}
-
-			return destination is not null;
-		}).ConfigureAwait(true);
 
 	private async void HandleReveal(object? sender, EventArgs e)
 		=> await this.RunAsync(async () =>
@@ -138,7 +91,14 @@ public sealed partial class SongFilesPage : ContentPage
 			return false;
 		}).ConfigureAwait(true);
 
-	private async void HandlePrefer(object? sender, EventArgs e) => await this.MoveAsync(1, relative: false).ConfigureAwait(true);
+	private async void HandlePreview(object? sender, EventArgs e)
+		=> await this.RunAsync(async () =>
+		{
+			SongFileRow selected = (SongFileRow)this.files.SelectedItem;
+			SheetPreviewPage page = new(this.session, this.songId, selected.Id, selected.Name);
+			await ScreenNavigation.PushAsync(this, page).ConfigureAwait(true);
+			return false;
+		}).ConfigureAwait(true);
 
 	private async void HandleCompare(object? sender, EventArgs e)
 		=> await this.RunAsync(async () =>
@@ -177,20 +137,6 @@ public sealed partial class SongFilesPage : ContentPage
 			return await editor.Completion.ConfigureAwait(true);
 		}).ConfigureAwait(true);
 
-	private async void HandleUp(object? sender, EventArgs e) => await this.MoveAsync(-1, relative: true).ConfigureAwait(true);
-
-	private async void HandleDown(object? sender, EventArgs e) => await this.MoveAsync(1, relative: true).ConfigureAwait(true);
-
-	private Task MoveAsync(int position, bool relative)
-		=> this.RunAsync(async () =>
-		{
-			SongFileRow selected = (SongFileRow)this.files.SelectedItem;
-			int target = relative ? this.rows.IndexOf(selected) + 1 + position : position;
-			await this.session.SetSongFilePositionAsync(this.songId, selected.Id, target).ConfigureAwait(true);
-			this.status.Text = "Sheet order saved.";
-			return true;
-		});
-
 	private async void HandleRename(object? sender, EventArgs e)
 		=> await this.RunAsync(async () =>
 		{
@@ -198,7 +144,8 @@ public sealed partial class SongFilesPage : ContentPage
 			string? name = await this.DisplayPromptAsync(
 				"Rename Sheet",
 				"Enter a sheet name. The file type is retained.",
-				initialValue: System.IO.Path.GetFileNameWithoutExtension(selected.Name)).ConfigureAwait(true);
+				initialValue: System.IO.Path.GetFileNameWithoutExtension(
+					PortableManagedFileName.GetDisplayName(selected.ManagedFileName, selected.Id))).ConfigureAwait(true);
 			bool rename = !string.IsNullOrWhiteSpace(name);
 			if (rename)
 			{
@@ -209,12 +156,12 @@ public sealed partial class SongFilesPage : ContentPage
 			return rename;
 		}).ConfigureAwait(true);
 
-	private async void HandleArchive(object? sender, EventArgs e)
+	private async void HandleRestore(object? sender, EventArgs e)
 		=> await this.RunAsync(async () =>
 		{
 			SongFileRow selected = (SongFileRow)this.files.SelectedItem;
-			await this.session.SetSongFileArchivedAsync(this.songId, selected.Id, !selected.IsArchived).ConfigureAwait(true);
-			this.status.Text = selected.IsArchived ? "Sheet restored." : "Sheet archived. Its content is retained.";
+			await this.session.RestoreSheetAsync(this.songId, selected).ConfigureAwait(true);
+			this.status.Text = "Sheet restored.";
 			return true;
 		}).ConfigureAwait(true);
 
@@ -224,7 +171,7 @@ public sealed partial class SongFilesPage : ContentPage
 			SongFileRow selected = (SongFileRow)this.files.SelectedItem;
 			bool confirmed = await this.DisplayAlertAsync(
 				selected.IsRecoveryVersion ? "Delete recovery sheet?" : "Delete archived sheet?",
-				$"Permanently delete {selected.Name}? Setlist and instrument preferences for this sheet will use their default instead. This cannot be undone.",
+				$"Permanently delete {selected.Name}? This cannot be undone.",
 				"Delete Permanently",
 				"Cancel").ConfigureAwait(true);
 			if (confirmed)

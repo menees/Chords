@@ -14,7 +14,7 @@ internal static class SongColumns
 		new(CatalogColumn.Tempo, "BPM", song => song.Tempo, AlignEnd: true),
 		new(CatalogColumn.Capo, "Capo", song => song.Capo, AlignEnd: true),
 		new(CatalogColumn.Tags, "Tags", song => song.Tags),
-		new(CatalogColumn.Instruments, "Instruments", song => song.Instruments),
+		new(CatalogColumn.Instruments, "Song Settings", song => song.Instruments),
 	];
 
 	internal static readonly SongColumn[] Optional =

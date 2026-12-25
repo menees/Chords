@@ -132,7 +132,7 @@ public sealed class DatabaseJsonTests
 
 		ChordDatabase migrated = DatabaseJson.Deserialize(legacy);
 
-		migrated.SchemaVersion.ShouldBe(ChordDatabase.CurrentSchemaVersion);
+		migrated.SchemaVersion.ShouldBe(ChordDatabase.LegacySchemaVersion);
 		migrated.Id.ShouldBe(id);
 		migrated.Songs.ShouldBeEmpty();
 		DatabaseJson.Serialize(migrated).ShouldContain("\"schemaVersion\": 2");
